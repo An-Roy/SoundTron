@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SoundTron · Mark 1
 
-## Getting Started
+A 100% client-side AR + Voice AI music sampling studio (Next.js App Router, TypeScript, Tailwind, Tone.js, wavesurfer.js).
 
-First, run the development server:
+## Phase 1: Audio engine (this build)
 
 ```bash
+npm install wavesurfer.js tone @google/genai
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000, click **Enter the studio** (unlocks the AudioContext), then:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Pick a library track or drop an `.mp3` / `.wav` onto the drop zone (decoded locally, never uploaded).
+- Drag the cyan **GRAB** window on the waveform; drag its edges to resize (2–30 s, default 0:15–0:30).
+- Type a timestamp such as `1:55` and press **Go**. Inside the window the playhead jumps; outside it the window moves there.
+- Pitch-shift the track in semitones (−12…+12, tempo unchanged).
+- Layer a drum loop. It is tempo-matched to the track BPM and restarts on every grab-loop downbeat.
+  Keep **Snap loop to bars** on so the window is a whole number of bars and the drums stay in phase.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Adding your own library audio
 
-## Learn More
+1. Put files in `public/audio/tracks/` or `public/audio/drums/`.
+2. Add an entry to `public/audio/library.json` (see `types/audio.ts` for the schema). Drum loop tags must be in `DRUM_TAGS`.
+3. Only add audio you have the rights to use.
 
-To learn more about Next.js, take a look at the following resources:
+`npm run generate:audio` regenerates the royalty-free demo tracks and drum loops.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Layout
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+app/                      Next.js routes (page renders <StudioShell/>)
+components/studio/        Studio UI (client components)
+hooks/useAudioEngine.ts   Engine lifecycle + AudioContext unlock + useSyncExternalStore binding
+lib/audio/                AudioEngine (Tone.js), library loader/validator, peaks, time utils
+lib/studio/               applyStudioAction (used by the Phase 3 voice agent)
+types/                    Shared TypeScript interfaces (audio.ts, studio-action.ts)
+public/audio/             library.json + demo audio
+scripts/                  Demo audio generator
+```

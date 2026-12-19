@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "tracks": [
+    {
+      "id": "neon-drift",
+      "title": "Neon Drift",
+      "artist": "SoundTron Demo",
+      "src": "/audio/tracks/neon-drift-90.wav",
+      "bpm": 90,
+      "key": "A minor",
+      "aliases": ["neon drift", "neon", "drift", "demo one"],
+      "tags": ["synthwave", "chill", "demo"]
+    },
+    {
+      "id": "night-circuit",
+      "title": "Night Circuit",
+      "artist": "SoundTron Demo",
+      "src": "/audio/tracks/night-circuit-120.wav",
+      "bpm": 120,
+      "key": "D minor",
+      "aliases": ["night circuit", "circuit", "night", "demo two"],
+      "tags": ["electro", "uptempo", "demo"]
+    }
+  ],
+  "drumLoops": [
+    {
+      "id": "punchy-boom-bap-90",
+      "name": "Punchy Boom Bap",
+      "src": "/audio/drums/punchy-boom-bap-90.wav",
+      "bpm": 90,
+      "bars": 2,
+      "tags": ["punchy", "kick", "boom-bap", "hip-hop"]
+    },
+    {
+      "id": "lofi-dusty-82",
+      "name": "Lo-fi Dusty",
+      "src": "/audio/drums/lofi-dusty-82.wav",
+      "bpm": 82,
+      "bars": 2,
+      "tags": ["lofi", "chill", "dusty", "hip-hop"]
+    },
+    {
+      "id": "funky-breakbeat-110",
+      "name": "Funky Breakbeat",
+      "src": "/audio/drums/funky-breakbeat-110.wav",
+      "bpm": 110,
+      "bars": 2,
+      "tags": ["breakbeat", "funky", "snare"]
+    },
+    {
+      "id": "four-floor-house-124",
+      "name": "Four-on-the-Floor House",
+      "src": "/audio/drums/four-floor-house-124.wav",
+      "bpm": 124,
+      "bars": 2,
+      "tags": ["four-on-the-floor", "house", "dance", "kick"]
+    },
+    {
+      "id": "trap-808-140",
+      "name": "Trap 808",
+      "src": "/audio/drums/trap-808-140.wav",
+      "bpm": 140,
+      "bars": 2,
+      "tags": ["trap", "808", "hi-hat"]
+    }
+  ]
+}
