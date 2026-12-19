@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useAudioEngine, useStudioSnapshot } from "@/hooks/useAudioEngine";
 import { AudioUnlockGate } from "./AudioUnlockGate";
 import { DrumLoopSelector } from "./DrumLoopSelector";
+import { GesturePanel } from "./GesturePanel";
 import { PitchControl } from "./PitchControl";
 import { TrackLibrary } from "./TrackLibrary";
 import { TransportControls } from "./TransportControls";
@@ -69,6 +70,7 @@ export function StudioShell() {
             <PitchControl engine={engine} snapshot={snapshot} />
             <DrumLoopSelector engine={engine} snapshot={snapshot} />
           </div>
+          <GesturePanel engine={engine} snapshot={snapshot} />
         </main>
       </div>
     </div>

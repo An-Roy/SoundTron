@@ -95,7 +95,7 @@ function stretchCost(trackBpm: number | null, loop: DrumLoop): number {
 
 /**
  * Drum loops ordered from most to least tempo-compatible with the track.
- * Phase 2's air-swipe cycles through this list.
+ * Phase 2's wrist flick cycles through this list.
  */
 export function rankDrumLoops(loops: readonly DrumLoop[], trackBpm: number | null): DrumLoop[] {
   return [...loops].sort((a, b) => stretchCost(trackBpm, a) - stretchCost(trackBpm, b) || a.bpm - b.bpm);

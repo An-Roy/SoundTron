@@ -21,7 +21,7 @@ export const PITCH_MAX = 12;
 
 /** Grab-region limits, in seconds. */
 export const REGION_MIN_SEC = 2;
-export const REGION_MAX_SEC = 30;
+export const REGION_MAX_SEC = 45;
 export const REGION_DEFAULT: LoopRegion = { startSec: 15, endSec: 30 };
 
 /** Scheduling look-ahead so starts are sample-accurate rather than "as soon as possible". */
@@ -471,7 +471,7 @@ export class AudioEngine {
     return rankDrumLoops(this.snapshot.library?.drumLoops ?? [], this.snapshot.track?.bpm ?? null);
   }
 
-  /** Step to the next / previous compatible loop. Used by the Phase 2 air-swipe gesture. */
+  /** Step to the next / previous compatible loop. Used by the Phase 2 wrist-flick gesture. */
   async cycleDrumLoop(direction: 1 | -1): Promise<boolean> {
     const ranked = this.getCompatibleDrumLoops();
     if (ranked.length === 0) return false;
