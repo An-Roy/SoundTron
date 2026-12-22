@@ -48,11 +48,11 @@ frame loop, stops every webcam track and closes the landmarker. Gesture threshol
 ## Phase 4: Control-room interface
 
 - The camera fills the window. When it is off, the last frame fades into `AnalogBackdrop`, a turntable that turns while
-  music plays.
-- Every module is always on screen, with no dropdowns or toggle switches: crate, hand signals and signal log on the left,
-  drum pads and pitch on the right, the deck along the bottom. The center stays clear for hands. The crate, pads and log
+  music plays. Click the name on the record label to name the session.
+- Every module is always on screen, with no dropdowns or toggle switches: crate on the left,
+  drum pads and pitch on the right, the deck along the bottom. The center stays clear for hands. The crate and pads
   scroll inside fixed bounds. Below 1024 px wide, the modules scroll under an open camera view.
-- The **VOICE AI** plate reads `MIC LIVE` while it waits for "OK SoundTron" and `ON AIR` while it hears a command.
+- The **VOICE AI** plate reads `MIC LIVE` while it waits for "OK Sound" and `ON AIR` while it hears a command.
 - Colors, grain and hardware materials (faceplate, keycap, pad, lamp, lcd, sign, fader) are in `app/globals.css`; shared
   class strings are in `components/studio/ui.ts`.
 

@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 /** Camera-off stage: a large turntable in the open center, over drifting sound waves. */
 
 const VIEW_W = 1600;
@@ -28,10 +30,16 @@ const WAVES = Array.from({ length: 7 }, (_, i) => ({
   seconds: 80 + i * 14,
 }));
 
-export function AnalogBackdrop({ playing }: { playing: boolean }) {
+interface AnalogBackdropProps {
+  playing: boolean;
+  /** The live camera is on top: take the hidden name field out of reach of clicks and the Tab key. */
+  covered: boolean;
+}
+
+export function AnalogBackdrop({ playing, covered }: AnalogBackdropProps) {
   return (
-    <div aria-hidden className="stage-paper absolute inset-0 overflow-hidden">
-      <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} preserveAspectRatio="xMidYMin slice" className="h-full w-full">
+    <div inert={covered} className="stage-paper @container-size absolute inset-0 overflow-hidden">
+      <svg aria-hidden viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} preserveAspectRatio="xMidYMin slice" className="h-full w-full">
         {WAVES.map((wave) => (
           <path
             key={wave.seconds}
@@ -62,18 +70,12 @@ export function AnalogBackdrop({ playing }: { playing: boolean }) {
           ))}
           <path d="M0 0L-88 -257A272 272 0 0 1 10 -272Z" fill="#F4EFE6" fillOpacity="0.09" />
           <path d="M0 0L88 257A272 272 0 0 1 -10 272Z" fill="#F4EFE6" fillOpacity="0.07" />
-          {/* Label */}
+          {/* Label: only the dashed rim turns, so the track name (HTML, below) stays upright and editable */}
           <g className={`spin-origin ${playing ? "animate-platter-slow" : ""}`}>
             <circle r="98" fill="#6E1E2E" />
-            <circle r="90" fill="none" stroke="#F4EFE6" strokeOpacity="0.4" />
-            <text y="-32" textAnchor="middle" fill="#F7EEDD" className="font-serif" fontSize="38">
-              SoundTron
-            </text>
-            <text y="48" textAnchor="middle" fill="#F7EEDD" fillOpacity="0.85" className="font-serif" fontSize="24" fontStyle="italic">
-              Mark 1
-            </text>
-            <path d="M-62 14H-14M14 14H62" stroke="#F4EFE6" strokeOpacity="0.4" />
+            <circle r="90" fill="none" stroke="#F4EFE6" strokeOpacity="0.5" strokeDasharray="22 6.27" />
           </g>
+          <path d="M-62 14H-14M14 14H62" stroke="#F4EFE6" strokeOpacity="0.4" />
           <circle r="7" fill="#E8E0D2" stroke="#1E1916" strokeWidth="1.5" />
           {/* Tonearm, parked beside the record until the music starts */}
           <g transform="translate(286 -236)">
@@ -88,6 +90,50 @@ export function AnalogBackdrop({ playing }: { playing: boolean }) {
           </g>
         </g>
       </svg>
+      <DiskLabel />
+    </div>
+  );
+}
+
+const MAX_NAME_LENGTH = 40;
+const DEFAULT_NAME = "Untitled Session";
+
+/** Name size in drawing units: short names are large, long ones shrink to fit the label's width. */
+function nameSize(name: string): number {
+  return Math.min(34, Math.max(15, 340 / Math.max(1, name.length)));
+}
+
+/**
+ * Editable session name and credit, laid over the record label. `--u` is one drawing unit of the SVG
+ * on screen (it is fitted with "slice"), so the text follows the label at every window size.
+ */
+function DiskLabel() {
+  const [name, setName] = useState("");
+
+  return (
+    <div className="absolute left-1/2 top-[calc(350*var(--u))] text-ivory [--u:max(100cqw/1600,100cqh/900)]">
+      <input
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        // Typing here must never reach the studio's window-level shortcuts (space = play / pause).
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if ((e.key === "Enter" || e.key === "Escape") && !e.nativeEvent.isComposing) e.currentTarget.blur();
+        }}
+        onKeyUp={(e) => e.stopPropagation()}
+        maxLength={MAX_NAME_LENGTH}
+        placeholder={DEFAULT_NAME}
+        aria-label="Session name"
+        title={name || "Name your track"}
+        autoComplete="off"
+        spellCheck={false}
+        style={{ fontSize: `calc(${nameSize(name || DEFAULT_NAME).toFixed(1)} * var(--u))` }}
+        className="absolute left-[calc(-74*var(--u))] top-[calc(-54*var(--u))] h-[calc(42*var(--u))] w-[calc(148*var(--u))] cursor-text text-ellipsis rounded-[3px] border-b border-transparent bg-transparent p-0 text-center font-serif leading-none text-ivory caret-ivory outline-none transition-colors placeholder:text-ivory/75 hover:border-ivory/45 focus:border-ivory/80 focus:bg-maroon-dark/45"
+      />
+      <p className="pointer-events-none absolute left-[calc(-70*var(--u))] top-[calc(26*var(--u))] w-[calc(140*var(--u))] whitespace-nowrap text-center font-serif text-[calc(16*var(--u))] italic leading-none text-ivory/75">
+        Powered by SoundTron
+      </p>
     </div>
   );
 }

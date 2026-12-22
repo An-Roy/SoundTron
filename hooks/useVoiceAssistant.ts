@@ -44,7 +44,7 @@ function getRecognizer(): RecognizerCtor | null {
 // ---------------------------------------------------------------------------
 
 /**
- * OFF: mic disabled (default). STANDBY: listening passively for "OK SoundTron".
+ * OFF: mic disabled (default). STANDBY: listening passively for "OK Sound".
  * ACTIVE: capturing the command after the wake word. THINKING: command sent, waiting for the studio.
  */
 export type VoiceMode = "off" | "standby" | "active" | "thinking";
@@ -82,7 +82,7 @@ interface UseVoiceAssistantOptions {
   onError: (message: string) => void;
   /** Words to bias the recognizer towards (Chrome 140+ contextual biasing), if supported. */
   biasPhrases?: string[];
-  /** Diagnostics: every recognizer event, for the on-screen debug log. */
+  /** Diagnostics: every recognizer event, for debugging. */
   onDebug?: (event: string) => void;
 }
 
@@ -100,8 +100,8 @@ export interface VoiceAssistant {
 }
 
 /**
- * Always-on "OK SoundTron" assistant on ONE continuously running SpeechRecognition:
- * the same session hears the wake word and the command, so "OK SoundTron load Neon Drift"
+ * Always-on "OK Sound" assistant on ONE continuously running SpeechRecognition:
+ * the same session hears the wake word and the command, so "OK Sound load Neon Drift"
  * in one breath works and nothing is lost to a recognizer hand-off.
  */
 export function useVoiceAssistant(options: UseVoiceAssistantOptions): VoiceAssistant {
@@ -168,7 +168,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): VoiceAssis
     const s = m.current;
     let tail = "";
     if (s.wakeAt >= 0) {
-      // Re-find the wake word each time: interim text can be revised ("okay sound tron" -> "OK SoundTron").
+      // Re-find the wake word each time: interim text can be revised ("okay sound" -> "OK Sound,").
       const wake = findWakePhrase(s.sessionText, Math.max(0, s.wakeAt - 20));
       tail = wake ? s.sessionText.slice(wake.end) : s.sessionText.slice(s.wakeAt);
     } else {
@@ -211,7 +211,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): VoiceAssis
     s.wakeAt = -1;
     s.carry = "";
     if (!text && !audio) {
-      optionsRef.current.onError("I heard “OK SoundTron” but no command. Say it again, then the command.");
+      optionsRef.current.onError("I heard “OK Sound” but no command. Say it again, then the command.");
       backToStandby();
       return;
     }

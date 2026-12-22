@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useVoiceAssistant, type SpokenCommand, type VoiceMode } from "@/hooks/useVoiceAssistant";
-import { VoiceDiagnostics, type DiagnosticEvent } from "./VoiceDiagnostics";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { formatTime } from "@/lib/audio/time";
 import { applyStudioAction } from "@/lib/studio/apply-studio-action";
@@ -24,8 +23,6 @@ interface VoiceSlots {
   micPlate: ReactNode;
   /** Live transcript window and the typed command line. */
   talkback: ReactNode;
-  /** Live audio and speech recognizer readouts. */
-  signalLog: ReactNode;
 }
 
 interface VoiceCommandBarProps {
@@ -46,7 +43,7 @@ interface Status {
 /** Always-useful bias words; the library's titles and tags are added at runtime. */
 const BASE_BIAS_PHRASES = [
   "pitch", "pitch it down", "pitch it up", "semitones", "seconds", "minute", "drums", "beat", "trap", "808",
-  "lofi", "boom bap", "breakbeat", "house", "OK SoundTron",
+  "lofi", "boom bap", "breakbeat", "house", "OK Sound",
 ];
 
 /** Text commands answer in about a second; audio (not used by this bar) needs longer. */
@@ -83,12 +80,12 @@ function contextFrom(snapshot: StudioSnapshot): VoiceStudioContext {
 /**
  * Always-on voice bar for the Gemini voice agent.
  *
- * OFF -> (click "Enable Voice AI") -> STANDBY: the mic listens passively for "OK SoundTron",
+ * OFF -> (click "Enable Voice AI") -> STANDBY: the mic listens passively for "OK Sound",
  * -> ACTIVE: live captions of the command (wake word stripped), ends after 1.5 s of silence or 8 s
  * -> THINKING: command sent ->
  * back to STANDBY automatically. The text box is a fallback that works in any state.
  *
- * Owns the voice state and hands its three modules to `children`, which decides where they sit.
+ * Owns the voice state and hands its two modules to `children`, which decides where they sit.
  */
 export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarProps) {
   const [thinking, setThinking] = useState(false);
@@ -98,11 +95,6 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
   const [sentText, setSentText] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const [debugEvents, setDebugEvents] = useState<DiagnosticEvent[]>([]);
-  const [lastVoice, setLastVoice] = useState<{ heard: string; sent: string; corrections: string } | null>(null);
-  const onDebug = useCallback((text: string) => {
-    setDebugEvents((prev) => [...prev.slice(-79), { at: Date.now(), text }]);
-  }, []);
   const snapshotRef = useRef(snapshot);
   const [learned, setLearned] = useState<LearnedCorrections>({});
   const learnedRef = useRef<LearnedCorrections>({});
@@ -263,7 +255,6 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
       if (audio) {
         // Gemini hears the real audio; the browser captions only go along as a hint.
         setSentText(spoken ? `${spoken} (sending your voice)` : "(sending your voice)");
-        setLastVoice({ heard: spoken || "-", sent: `${audio.durationSec.toFixed(1)} s of audio`, corrections: "Gemini transcribes" });
         await send({
           kind: "audio",
           audioBase64: audio.wavBase64,
@@ -275,11 +266,6 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
       }
       const fixed = correctTranscript(spoken, vocabRef.current);
       setSentText(fixed.text);
-      setLastVoice({
-        heard: spoken,
-        sent: fixed.text,
-        corrections: fixed.corrections.length ? fixed.corrections.map((c) => `${c.from} → ${c.to}`).join(", ") : "none needed",
-      });
       await send(
         {
           kind: "text",
@@ -300,7 +286,7 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
 
   const onVoiceError = useCallback((message: string) => setStatus({ tone: "error", text: message }), []);
 
-  const voice = useVoiceAssistant({ onCommand, onActiveChange, onError: onVoiceError, biasPhrases, onDebug });
+  const voice = useVoiceAssistant({ onCommand, onActiveChange, onError: onVoiceError, biasPhrases });
   const voiceOn = voice.mode !== "off";
 
   // Live corrected captions of the command, recomputed per caption update (<1 ms).
@@ -342,7 +328,24 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
     </button>
   );
 
+  const learnedCount = Object.keys(learned).length;
   const smallAction = "shrink-0 text-[10px] underline underline-offset-2 opacity-80 hover:opacity-100";
+  const forgetFixes = learnedCount > 0 && (
+    <button
+      type="button"
+      onClick={() => {
+        clearLearned();
+        learnedRef.current = {};
+        setLearned({});
+      }}
+      className={smallAction}
+      title={`Forget learned word fixes:\n${Object.entries(learned)
+        .map(([from, v]) => `${from} → ${v.to}`)
+        .join("\n")}`}
+    >
+      Forget {learnedCount} {learnedCount === 1 ? "fix" : "fixes"}
+    </button>
+  );
   const transcript = (() => {
     if (voice.mode === "active") {
       return (
@@ -390,13 +393,21 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
     }
     if (voice.mode === "standby") {
       return (
-        <p className="min-w-0 flex-1">
-          Say “OK SoundTron”, then your command.
-          {voice.standbyHeard && <span className="block truncate opacity-70">hearing: {voice.standbyHeard}</span>}
-        </p>
+        <>
+          <p className="min-w-0 flex-1">
+            Say “OK Sound”, then your command.
+            {voice.standbyHeard && <span className="block truncate opacity-70">hearing: {voice.standbyHeard}</span>}
+          </p>
+          {forgetFixes}
+        </>
       );
     }
-    return <p className="min-w-0 flex-1 opacity-80">Mic is off. Turn on Voice AI, or type a command below.</p>;
+    return (
+      <>
+        <p className="min-w-0 flex-1 opacity-80">Mic is off. Turn on Voice AI, or type a command below.</p>
+        {forgetFixes}
+      </>
+    );
   })();
 
   const talkback = (
@@ -425,38 +436,7 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
     </div>
   );
 
-  const learnedCount = Object.keys(learned).length;
-  const signalLog = (
-    <VoiceDiagnostics
-      events={debugEvents}
-      voiceMode={voice.mode}
-      studioPlaying={snapshot.isPlaying}
-      lastHeard={lastVoice?.heard ?? null}
-      lastSent={lastVoice?.sent ?? null}
-      lastCorrections={lastVoice?.corrections ?? null}
-      onClear={() => setDebugEvents([])}
-      footer={
-        learnedCount > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              clearLearned();
-              learnedRef.current = {};
-              setLearned({});
-            }}
-            className="underline underline-offset-2"
-            title={Object.entries(learned)
-              .map(([from, v]) => `${from} → ${v.to}`)
-              .join("\n")}
-          >
-            Forget {learnedCount} learned word {learnedCount === 1 ? "fix" : "fixes"}
-          </button>
-        ) : null
-      }
-    />
-  );
-
-  return <>{children({ micPlate, talkback, signalLog })}</>;
+  return <>{children({ micPlate, talkback })}</>;
 }
 
 /** Renders text with auto-corrected words highlighted. */

@@ -219,7 +219,7 @@ export async function POST(request: Request): Promise<Response> {
           {
             text:
               "The audio is the spoken command: transcribe it, then parse it. It may start with the wake " +
-              'phrase "OK SoundTron" (or the end of it): ignore that, it is not part of the command.' +
+              'phrase "OK Sound" (or the end of it): ignore that, it is not part of the command.' +
               (parsed.hint
                 ? ` The browser's own captions of it were ${JSON.stringify(parsed.hint)}; they are often wrong, trust the audio.`
                 : ""),

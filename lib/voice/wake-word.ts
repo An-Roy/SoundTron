@@ -1,24 +1,15 @@
-import { soundSimilarity } from "./correct-transcript";
-
 /**
- * "OK SoundTron" detection on raw speech-to-text.
+ * "OK Sound" detection on raw speech-to-text.
  *
- * Matches the spellings the browser actually produces: "ok soundtron", "okay sound tron",
- * "OK SoundTron.", "ok soundtrack", "hey soundtron", plus near-misses such as
- * "okay sound train" (via a sound-alike check on the second word).
+ * Matches the spellings the browser actually produces, in any case and punctuation: "ok sound",
+ * "okay sound", "O.K. sound", "ok sounds", "hey sound". The older "OK SoundTron" still works, and
+ * its tail counts as part of the wake phrase so "tron" never leaks into the command.
  */
 
-const LEAD = String.raw`(?:ok(?:ay)?|o\.?\s?k\.?|hey|hi)`;
-/** "soundtron", "sound tron", "sound-tron", "soundtrack", "sound train"... */
-const NAME = String.raw`sound[\s-]?([a-z]+)`;
+const LEAD = String.raw`(?:ok(?:ay)?|o\.?\s?k\.?|hey)`;
+/** "sound", "sounds", plus "soundtron" / "sound tron" / "soundtrack" (how "soundtron" is often heard). */
+const NAME = String.raw`sound(?:s|[\s-]?tron|track)?`;
 const WAKE_RE = new RegExp(String.raw`\b${LEAD}[\s,.!-]*${NAME}\b[\s,.!?-]*`, "gi");
-
-const EXACT_TAILS = new Set(["tron", "trons", "track", "tracks", "tran", "trawn", "drone", "trom", "ron"]);
-
-function isNameTail(tail: string): boolean {
-  const t = tail.toLowerCase();
-  return EXACT_TAILS.has(t) || soundSimilarity(`sound${t}`, "soundtron") >= 0.75;
-}
 
 export interface WakeMatch {
   /** Index where the wake phrase starts. */
@@ -32,14 +23,7 @@ export function findWakePhrase(text: string, from = 0): WakeMatch | null {
   let last: WakeMatch | null = null;
   WAKE_RE.lastIndex = Math.max(0, from);
   for (let m = WAKE_RE.exec(text); m; m = WAKE_RE.exec(text)) {
-    const start = m.index;
-    if (isNameTail(m[1])) {
-      last = { start, end: start + m[0].length };
-    } else {
-      // A rejected candidate ("okay sound okay ...") must not swallow the real wake phrase
-      // that starts inside it ("... okay soundtrack"): resume right after its first character.
-      WAKE_RE.lastIndex = start + 1;
-    }
+    last = { start: m.index, end: m.index + m[0].length };
   }
   return last;
 }

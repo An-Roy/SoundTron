@@ -11,14 +11,14 @@ import { KEY, LABEL } from "./ui";
 interface GestureSlots {
   /** OPTICS / CAM hardware plate: turns the camera on and off. */
   cameraPlate: ReactNode;
-  /** Engraved legend of the four gestures. */
-  gestureGuide: ReactNode;
   cameraError: string | null;
 }
 
 interface GesturePanelProps {
   engine: AudioEngine;
   snapshot: StudioSnapshot;
+  /** Told whether the live camera covers the backdrop. Must be stable between renders. */
+  onCameraRunningChange: (running: boolean) => void;
   /** Lays out the HUD on top of the camera, placing the camera controls where it wants them. */
   children: (slots: GestureSlots) => ReactNode;
 }
@@ -71,13 +71,6 @@ function pillText(label: GestureLabel, snapshot: StudioSnapshot): string {
   }
 }
 
-const GESTURE_GUIDE: ReadonlyArray<[gesture: string, effect: string]> = [
-  ["Pinch, drag", "move loop"],
-  ["Pinch both", "loop length"],
-  ["Flick wrist", "next drums"],
-  ["Open palm", "play, pause"],
-];
-
 interface ResizeSession {
   baseLengthSec: number;
   centerSec: number;
@@ -103,7 +96,7 @@ function quantizeLength(lengthSec: number): number {
  *  - C) Both hands pinching, spread / squeeze → lengthens / shortens the grab window (4–45 s).
  *  - D) One open palm held still ~400 ms → toggles play / pause (latched until the palm drops).
  */
-export function GesturePanel({ engine, snapshot, children }: GesturePanelProps) {
+export function GesturePanel({ engine, snapshot, onCameraRunningChange, children }: GesturePanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** Holds the last camera frame while the stage fades out after the camera stops. */
@@ -198,10 +191,14 @@ export function GesturePanel({ engine, snapshot, children }: GesturePanelProps) 
   );
 
   const handlers = useMemo<GestureHandlers>(() => ({ onEvent }), [onEvent]);
-  const { status, error, label, palmProgress, delegate, start, stop } = useHandGestures(videoRef, canvasRef, handlers);
+  const { status, error, label, palmProgress, start, stop } = useHandGestures(videoRef, canvasRef, handlers);
 
   const active = status === "starting" || status === "running";
   const running = status === "running";
+
+  useEffect(() => {
+    onCameraRunningChange(running);
+  }, [running, onCameraRunningChange]);
 
   const clearFreeze = useCallback(() => {
     const canvas = freezeRef.current;
@@ -249,23 +246,6 @@ export function GesturePanel({ engine, snapshot, children }: GesturePanelProps) 
     </button>
   );
 
-  const gestureGuide = (
-    <section aria-label="Hand signals" className="faceplate faceplate-metal shrink-0 px-3 py-2 short:py-1.5">
-      <div className="flex items-baseline justify-between short:hidden">
-        <h2 className="font-serif text-lg leading-none">Hand signals</h2>
-        {delegate && <span className="text-[9px] text-ink-soft">{delegate === "GPU" ? "WebGL" : "CPU"} tracking</span>}
-      </div>
-      <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] leading-tight short:mt-0 short:*:first:border-t-0 short:*:nth-2:border-t-0">
-        {GESTURE_GUIDE.map(([gesture, effect]) => (
-          <div key={gesture} className="border-t border-ink/25 pt-1">
-            <dt className="font-semibold">{gesture}</dt>
-            <dd className="text-ink-soft">{effect}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-
   return (
     <>
       {/* Camera stage. Always mounted (the hook needs the elements); fades over the analog backdrop. */}
@@ -287,7 +267,7 @@ export function GesturePanel({ engine, snapshot, children }: GesturePanelProps) 
         <canvas ref={freezeRef} className="absolute inset-0 h-full w-full -scale-x-100 object-cover saturate-[.9] sepia-[.14]" />
       </div>
 
-      {children({ cameraPlate, gestureGuide, cameraError: status === "error" ? error : null })}
+      {children({ cameraPlate, cameraError: status === "error" ? error : null })}
 
       <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-0 top-4 z-20 flex justify-center">
         {running && ACTIVE_LABELS.has(label) && (
