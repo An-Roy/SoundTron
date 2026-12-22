@@ -16,6 +16,8 @@ interface MasterTrackRackProps {
 export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
   const { master } = snapshot;
   const { layers, isPlaying, keepPlaying } = master;
+  /** The engine's one selection, shared with the timeline and transition pads. On the Master deck, pointing left / right steps it. */
+  const activeLayerId = master.selectedLayerId;
   const empty = layers.length === 0;
 
   return (
@@ -74,7 +76,7 @@ export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
       ) : (
         <ul className="well scroller m-2 min-h-0 flex-1">
           {layers.map((layer) => (
-            <LayerCard key={layer.id} engine={engine} layer={layer} selected={layer.id === master.selectedLayerId} />
+            <LayerCard key={layer.id} engine={engine} layer={layer} active={layer.id === activeLayerId} />
           ))}
         </ul>
       )}
@@ -85,29 +87,29 @@ export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
 interface LayerCardProps {
   engine: AudioEngine;
   layer: MasterLayer;
-  selected: boolean;
+  active: boolean;
 }
 
-function LayerCard({ engine, layer, selected }: LayerCardProps) {
+function LayerCard({ engine, layer, active }: LayerCardProps) {
   const ref = useRef<HTMLLIElement | null>(null);
   const { id, kind, trackTitle, startTimeSec, durationSec, pitchSemitones, volumeDb, muted, timelineStartSec, clipSec } = layer;
 
   useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+    if (active) ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [active]);
 
   return (
     <li
       ref={ref}
       className={`animate-layer-in border-b border-l-4 border-b-ink/20 py-1.5 pl-1.5 pr-2 last:border-b-0 ${
-        selected ? "border-l-maroon bg-parchment/80" : "border-l-transparent"
+        active ? "border-l-maroon bg-parchment/80 outline-2 -outline-offset-2 outline-maroon" : "border-l-transparent"
       }`}
     >
       <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => engine.selectMasterLayer(id)}
-          aria-pressed={selected}
+          aria-pressed={active}
           title={`Select ${trackTitle}`}
           className={`min-w-0 flex-1 truncate text-left font-serif text-[17px] leading-tight ${FOCUS}`}
         >

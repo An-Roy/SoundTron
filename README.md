@@ -33,17 +33,32 @@ Press the **OPTICS** plate (bottom left). The mirrored feed fills the window wit
 and a small pill at the top center names a gesture while it is active. Video never leaves the browser.
 
 - **A · Pinch drag:** pinch thumb + index on one hand, then move it left / right to move the grab window.
-- **B · Wrist flick:** keep your wrist still and flick your fingers quickly left / right for the previous / next
-  tempo-compatible drum loop (700 ms cooldown; ignored while pinching or resizing).
+- **B · Index point:** put out only your index finger and point. Left / right picks the previous / next tempo-compatible
+  drum loop. Pointing up, down or diagonally does nothing.
+  Holding the point takes another step every 700 ms.
 - **C · Two-hand resize:** pinch with both hands, then spread them apart to lengthen the grab window or bring them
   together to shorten it (4–45 s in 0.1 s steps, around its centre; this turns *Snap bars* off). Pauses the drag.
 - **D · Open palm:** hold one open palm (all five fingers spread) still toward the camera for ~400 ms to toggle
-  play / pause. It latches: lower the palm (and wait 1.2 s) before it can toggle again. Ignored during A, B and C.
+  play / pause. It latches: lower the palm (and wait 1.2 s) before it can toggle again. Ignored during A, C and E.
+- **E · Closed fist:** hold a fist still, palm side to the camera, for ~500 ms to grab the current window and pitch onto the
+  Master Track. One fist grabs once: open your hand before the next grab. Opening it straight into a palm does not play / pause.
+
+On the **Master deck** the same gestures work on the active layer instead of the source deck. The change shows on the timeline
+as you move and is applied when you let go.
+
+- **Point** left / right picks the previous / next layer (it wraps around).
+- **Pinch drag** moves the layer along the timeline. It sticks to other layers' edges, and to beats while **Snap beats** is on.
+- **Two-hand resize** makes the layer longer or shorter from its right edge (0.5–180 s). Past its own length it repeats.
+- **Closed fist** deletes the active layer, and the next one becomes active. There is no undo.
+- **Open palm** plays / pauses the Master Track.
+
+If two poses compete, the order is C, A, E, D, B. B, D and E need a single hand in view.
 
 Hand tracking uses `@mediapipe/tasks-vision` Hand Landmarker (`numHands: 2`) on the WebGL delegate (CPU fallback). The browser
 Tasks API's streaming mode is `runningMode: "VIDEO"` + `detectForVideo()` per animation frame (it has no separate `LIVE_STREAM`
 mode). The Wasm runtime and model load from MediaPipe's CDN on first use. Stopping the camera or leaving the page cancels the
-frame loop, stops every webcam track and closes the landmarker. Gesture thresholds live in `lib/gesture/gesture-recognizer.ts`.
+frame loop, stops every webcam track and closes the landmarker. Gesture timings live in
+`lib/gesture/gesture-recognizer.ts`, hand shapes in `lib/gesture/hand-pose.ts`.
 
 ## Mark 2B: Master Track
 
@@ -89,7 +104,7 @@ hooks/useHandGestures.ts  Webcam + Hand Landmarker frame loop + landmark drawing
 hooks/useFileDrop.ts      Window-wide audio file drop
 hooks/useTrackCrate.ts    This session's uploaded files
 lib/audio/                AudioEngine and MasterTrack (Tone.js), library loader/validator, peaks, time utils
-lib/gesture/              Gesture recognizer (pinch drag / wrist flick / two-hand resize), One Euro filter, landmarker loader
+lib/gesture/              Gesture recognizer (pinch, resize, fist, palm, point), hand poses, One Euro filter, landmarker loader
 lib/studio/               applyStudioAction (used by the Phase 3 voice agent)
 types/                    Shared TypeScript interfaces (audio.ts, studio-action.ts)
 public/audio/             library.json + demo audio

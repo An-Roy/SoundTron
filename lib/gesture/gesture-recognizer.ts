@@ -1,33 +1,28 @@
 import type {
-  FlickDirection,
   GestureConfig,
   GestureEvent,
   GestureFrameResult,
   GestureLabel,
   HandInput,
-  HandPoint,
   HandView,
+  PointDirection,
 } from "@/types/gesture";
+import {
+  dist,
+  INDEX_TIP,
+  isFist,
+  isIndexCurled,
+  isOpenPalm,
+  isPalmFacing,
+  MIDDLE_MCP,
+  MIDDLE_TIP,
+  palmCentre,
+  pointDirection,
+  screenX,
+  THUMB_TIP,
+  WRIST,
+} from "./hand-pose";
 import { OneEuroFilter } from "./one-euro-filter";
-
-/** MediaPipe hand landmark indices used here. */
-const WRIST = 0;
-const THUMB_TIP = 4;
-const INDEX_MCP = 5;
-const INDEX_TIP = 8;
-const MIDDLE_MCP = 9;
-const MIDDLE_TIP = 12;
-const RING_MCP = 13;
-const PINKY_MCP = 17;
-const THUMB_IP = 3;
-/** [MCP, PIP, TIP] of index, middle, ring, pinky. */
-const FINGERS = [
-  [5, 6, 8],
-  [9, 10, 12],
-  [13, 14, 16],
-  [17, 18, 20],
-] as const;
-const PALM_POINTS = [WRIST, INDEX_MCP, MIDDLE_MCP, RING_MCP, PINKY_MCP] as const;
 
 export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   pinchEnterRatio: 0.32,
@@ -35,13 +30,21 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   pinchEnterFrames: 3,
   pinchExitFrames: 4,
 
-  flickWindowMs: 200,
-  flickMinAngle: 0.45, // ≈ 26°
-  flickMinAngularVelocity: 4.5, // rad/s
-  flickMaxWristTravel: 0.35, // × hand size
-  flickCooldownMs: 700,
-  flickAfterPinchMs: 350,
-  flickLabelHoldMs: 650,
+  afterPinchMs: 350,
+
+  pointHoldMs: 180,
+  pointCooldownMs: 700,
+  pointMaxDrift: 0.35, // × hand size
+  pointLabelHoldMs: 700,
+
+  fistHoldMs: 500,
+  fistCooldownMs: 1200,
+  fistReleaseMs: 400,
+  fistGraceMs: 120,
+  fistAfterPointMs: 400,
+  fistMaxDrift: 0.25, // × hand size
+  afterFistMs: 500,
+  fistLabelHoldMs: 1100,
 
   resizeMinStartDistance: 0.05,
 
@@ -58,13 +61,13 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
 /** Default camera aspect (width / height) used to make angles and distances isotropic. */
 const DEFAULT_ASPECT = 4 / 3;
 
-interface AngleSample {
-  theta: number;
-  t: number;
-  /** Wrist position, isotropic units (x scaled by aspect). */
-  wristX: number;
-  wristY: number;
-}
+/** A fist passing by, or one that keeps moving, should not flash the HUD. */
+const FIST_LABEL_DELAY_MS = 100;
+
+const POINT_LABELS: Record<PointDirection, GestureLabel> = {
+  left: "POINT PREV",
+  right: "POINT NEXT",
+};
 
 /** Per-hand state. Two slots exist; detected hands are matched to slots by proximity. */
 class HandSlot {
@@ -88,11 +91,16 @@ class HandSlot {
   /** Thumb-index midpoint x (screen-normalized): the resize handle. */
   pinchX = 0;
 
-  angleHistory: AngleSample[] = [];
   /** Latest wrist→middle-finger angle (radians), for palm-hold stability. */
   theta = 0;
   /** True when all five fingers are extended and the palm is open toward the camera. */
   openPalm = false;
+  /** True when the hand is closed, whichever side faces the camera. */
+  fist = false;
+  /** True when the palm side faces the camera. */
+  palmFacing = false;
+  /** Where the index finger points, when it is the only finger out. */
+  point: PointDirection | null = null;
 
   resetTracking(): void {
     this.present = false;
@@ -103,15 +111,18 @@ class HandSlot {
     this.enterCount = 0;
     this.exitCount = 0;
     this.consumed = false;
-    this.angleHistory = [];
     this.openPalm = false;
+    this.fist = false;
+    this.palmFacing = false;
+    this.point = null;
   }
 }
 
-/** Open-palm hold state (Gesture D). */
-interface PalmHold {
+/** A pose being held still. Moving away from the anchor starts the hold over. */
+interface Hold {
   slot: HandSlot;
   startMs: number;
+  lastSeenMs: number;
   anchorX: number;
   anchorY: number;
   anchorTheta: number;
@@ -123,16 +134,18 @@ type Mode =
   | { kind: "resize"; startDistance: number };
 
 /**
- * Turns per-frame landmarks for up to two hands into three gestures:
+ * Turns per-frame landmarks for up to two hands into five gestures. When poses compete, the one
+ * higher on this list wins and the ones below it are held off:
  *
+ *  C) Two-hand resize: both hands pinching. Emits the smoothed ratio of the horizontal
+ *     distance between the pinch points to its value when the resize began.
  *  A) Pinch drag: exactly one hand pinching (thumb tip + index tip, scale-invariant ratio
  *     with hysteresis + N-frame debounce). Emits smoothed horizontal palm deltas.
- *  B) Wrist flick: fast change of the wrist→middle-finger angle while the wrist itself
- *     stays put. 700 ms cooldown. Ignored while any pinch or resize is active.
- *  C) Two-hand resize: both hands pinching. Emits the smoothed ratio of the horizontal
- *     distance between the pinch points to its value when the resize began. Pauses A.
+ *  E) Closed fist, palm side to the camera, held still. Fires once, then latches until the hand opens.
+ *  D) Open palm held still. Fires once, then latches until the palm is lowered.
+ *  B) Index point left / right, with a cooldown between steps.
  *
- * Pure logic (no DOM, no MediaPipe import).
+ * E, D and B need a single hand in view. Pure logic (no DOM, no MediaPipe import).
  */
 export class GestureRecognizer {
   private readonly config: GestureConfig;
@@ -143,10 +156,24 @@ export class GestureRecognizer {
   private readonly distanceFilter = new OneEuroFilter(1.4, 0.4);
 
   private lastPinchEndMs = -Infinity;
-  private lastFlickMs = -Infinity;
-  private lastFlickDir: FlickDirection = 1;
 
-  private palmHold: PalmHold | null = null;
+  private fistHold: Hold | null = null;
+  /** After a fist fires, the hand must open before another can arm. */
+  private fistLatched = false;
+  /** When the latched fist was last seen closed. */
+  private latchedFistMs = -Infinity;
+  private lastFistMs = -Infinity;
+
+  private pointHold: Hold | null = null;
+  private pointDir: PointDirection | null = null;
+  /** When a pointing finger was last seen, and when it last fired. */
+  private pointSeenMs = -Infinity;
+  private lastPointMs = -Infinity;
+
+  /** Confirmation shown briefly after a gesture fires. */
+  private flash: { label: GestureLabel; untilMs: number } | null = null;
+
+  private palmHold: Hold | null = null;
   /** After a toggle, the palm must leave the pose before another toggle can arm. */
   private palmLatched = false;
   private palmReleaseCount = 0;
@@ -166,7 +193,7 @@ export class GestureRecognizer {
     const assignment = this.assignSlots(valid, aspect);
 
     // 1) Per-hand measurements + pinch state machines.
-    valid.forEach((hand, i) => this.measureHand(assignment[i], hand.landmarks, timeMs, aspect));
+    valid.forEach((hand, i) => this.measureHand(assignment[i], hand, timeMs, aspect));
     for (const slot of this.slots) {
       if (assignment.includes(slot)) continue;
       slot.missingFrames += 1;
@@ -176,14 +203,16 @@ export class GestureRecognizer {
     // 2) Mode transitions: resize (both pinching) > drag (one pinching) > none.
     this.updateMode(events, timeMs);
 
-    // 3) Wrist flick, only when nothing else is active.
-    this.detectFlick(events, timeMs);
-
-    // 4) Open-palm play / pause, lowest priority.
-    const palmHoldProgress = this.detectPalm(events, timeMs, valid.length);
+    // 3) Single-hand poses, highest priority first. A pose that is active keeps the later ones out.
+    const single = valid.length === 1 ? assignment[0] : null;
+    const pinchBusy = this.mode.kind !== "none" || this.slots.some((s) => s.pinching);
+    const fistProgress = this.detectFist(events, timeMs, pinchBusy ? null : single, valid.length);
+    const settling = pinchBusy || this.fistHold !== null || timeMs - this.lastPinchEndMs < this.config.afterPinchMs;
+    const palmProgress = this.detectPalm(events, timeMs, single, settling);
+    this.detectPoint(events, timeMs, single, settling || this.palmHold !== null);
 
     const views: HandView[] = valid.map((_, i) => ({ pinching: assignment[i].pinching }));
-    return { events, label: this.label(timeMs), hands: views, palmHoldProgress };
+    return { events, label: this.label(timeMs), hands: views, holdProgress: Math.max(fistProgress, palmProgress) };
   }
 
   /** Ends any active gesture (returns its end event) and clears all state, e.g. when the camera stops. */
@@ -199,7 +228,15 @@ export class GestureRecognizer {
     this.dragFilter.reset();
     this.distanceFilter.reset();
     this.lastPinchEndMs = -Infinity;
-    this.lastFlickMs = -Infinity;
+    this.fistHold = null;
+    this.fistLatched = false;
+    this.latchedFistMs = -Infinity;
+    this.lastFistMs = -Infinity;
+    this.pointHold = null;
+    this.pointDir = null;
+    this.pointSeenMs = -Infinity;
+    this.lastPointMs = -Infinity;
+    this.flash = null;
     this.palmHold = null;
     this.palmLatched = false;
     this.palmReleaseCount = 0;
@@ -224,7 +261,8 @@ export class GestureRecognizer {
     return straight <= swapped ? [a, b] : [b, a];
   }
 
-  private measureHand(slot: HandSlot, hand: readonly HandPoint[], timeMs: number, aspect: number): void {
+  private measureHand(slot: HandSlot, input: HandInput, timeMs: number, aspect: number): void {
+    const hand = input.landmarks;
     slot.present = true;
     slot.missingFrames = 0;
     slot.palm = palmCentre(hand, aspect);
@@ -233,16 +271,17 @@ export class GestureRecognizer {
     slot.palmX = slot.palm.x / aspect;
     slot.pinchX = (screenX(hand[THUMB_TIP]) + screenX(hand[INDEX_TIP])) / 2;
 
+    // In a fist the thumb also touches the index tip, but the index is folded into the palm.
+    const indexCurled = isIndexCurled(hand, aspect, slot.handSize);
     if (!slot.pinching) {
-      slot.enterCount = slot.ratio < this.config.pinchEnterRatio ? slot.enterCount + 1 : 0;
+      slot.enterCount = !indexCurled && slot.ratio < this.config.pinchEnterRatio ? slot.enterCount + 1 : 0;
       if (slot.enterCount >= this.config.pinchEnterFrames) {
         slot.pinching = true;
         slot.enterCount = 0;
         slot.exitCount = 0;
-        slot.angleHistory = [];
       }
     } else {
-      slot.exitCount = slot.ratio > this.config.pinchExitRatio ? slot.exitCount + 1 : 0;
+      slot.exitCount = indexCurled || slot.ratio > this.config.pinchExitRatio ? slot.exitCount + 1 : 0;
       if (slot.exitCount >= this.config.pinchExitFrames) {
         slot.pinching = false;
         slot.exitCount = 0;
@@ -251,18 +290,17 @@ export class GestureRecognizer {
       }
     }
 
-    // Hand angle for flicks: wrist → midpoint of middle MCP (9) and middle tip (12), aspect-corrected.
+    // Hand angle for hold stability: wrist → midpoint of middle MCP (9) and middle tip (12), aspect-corrected.
     // theta = 0 with fingers pointing straight up; positive when they lean toward the screen right.
     const fingerX = (screenX(hand[MIDDLE_MCP]) + screenX(hand[MIDDLE_TIP])) / 2;
     const fingerY = (hand[MIDDLE_MCP].y + hand[MIDDLE_TIP].y) / 2;
     const wristX = screenX(hand[WRIST]);
     const wristY = hand[WRIST].y;
-    const theta = Math.atan2((fingerX - wristX) * aspect, wristY - fingerY);
-    slot.theta = theta;
+    slot.theta = Math.atan2((fingerX - wristX) * aspect, wristY - fingerY);
     slot.openPalm = isOpenPalm(hand, aspect, slot.handSize);
-    slot.angleHistory.push({ theta, t: timeMs, wristX: wristX * aspect, wristY });
-    const cutoff = timeMs - this.config.flickWindowMs;
-    while (slot.angleHistory.length > 0 && slot.angleHistory[0].t < cutoff) slot.angleHistory.shift();
+    slot.fist = isFist(hand, aspect, slot.handSize);
+    slot.palmFacing = isPalmFacing(input);
+    slot.point = pointDirection(hand, aspect, slot.handSize);
   }
 
   private updateMode(events: GestureEvent[], timeMs: number): void {
@@ -328,162 +366,125 @@ export class GestureRecognizer {
     events.push({ type: "pinch-start", x });
   }
 
-  // --- Gesture B: wrist flick ----------------------------------------------------
-  private detectFlick(events: GestureEvent[], timeMs: number): void {
-    const blocked =
-      this.mode.kind !== "none" ||
-      this.slots.some((s) => s.pinching) ||
-      timeMs - this.lastPinchEndMs < this.config.flickAfterPinchMs ||
-      timeMs - this.lastFlickMs < this.config.flickCooldownMs;
-    if (blocked) return;
-
-    for (const slot of this.slots) {
-      if (!slot.present || slot.missingFrames > 0) continue;
-      if (slot.ratio < this.config.pinchExitRatio) continue; // closing into a pinch
-      const direction = this.flickDirection(slot);
-      if (direction === null) continue;
-      this.lastFlickMs = timeMs;
-      this.lastFlickDir = direction;
-      for (const s of this.slots) s.angleHistory = [];
-      events.push({ type: "flick", direction });
-      return;
+  /** Continues `hold` if the same hand is still near its anchor, otherwise starts a new one here. */
+  private track(hold: Hold | null, slot: HandSlot, timeMs: number, maxDrift: number, maxAngle = Infinity): Hold {
+    const { x, y } = slot.palm ?? { x: 0, y: 0 };
+    if (
+      hold?.slot === slot &&
+      Math.hypot(x - hold.anchorX, y - hold.anchorY) / slot.handSize <= maxDrift &&
+      Math.abs(wrapAngle(slot.theta - hold.anchorTheta)) <= maxAngle
+    ) {
+      hold.lastSeenMs = timeMs;
+      return hold;
     }
+    return { slot, startMs: timeMs, lastSeenMs: timeMs, anchorX: x, anchorY: y, anchorTheta: slot.theta };
   }
 
-  private flickDirection(slot: HandSlot): FlickDirection | null {
-    const h = slot.angleHistory;
-    if (h.length < 3) return null;
-    const first = h[0];
-    const last = h[h.length - 1];
-    if (last.t - first.t < 50) return null;
+  // --- Gesture E: closed fist -----------------------------------------------------
+  /** `slot` is the only hand in view, or null when there is none or a pinch is active. Returns hold progress 0..1. */
+  private detectFist(events: GestureEvent[], timeMs: number, slot: HandSlot | null, handCount: number): number {
+    const { fistHoldMs, fistCooldownMs, fistReleaseMs, fistGraceMs, fistAfterPointMs, fistMaxDrift } = this.config;
 
-    const dTheta = wrapAngle(last.theta - first.theta);
-    if (Math.abs(dTheta) < this.config.flickMinAngle) return null;
-
-    let peakVelocity = 0;
-    for (let i = 1; i < h.length; i++) {
-      const dt = (h[i].t - h[i - 1].t) / 1000;
-      if (dt <= 0) continue;
-      const w = wrapAngle(h[i].theta - h[i - 1].theta) / dt;
-      if (Math.sign(w) === Math.sign(dTheta)) peakVelocity = Math.max(peakVelocity, Math.abs(w));
+    // Latch: one event per fist. Dropouts and a wrong palm side do not count as opening the hand.
+    if (this.fistLatched) {
+      if (this.slots.some((s) => s.present && s.missingFrames === 0 && s.fist)) this.latchedFistMs = timeMs;
+      else if (timeMs - this.latchedFistMs >= fistReleaseMs) this.fistLatched = false;
     }
-    if (peakVelocity < this.config.flickMinAngularVelocity) return null;
 
-    // The wrist must stay roughly in place: this is a flick, not an arm swing.
-    let wristTravel = 0;
-    for (const s of h) wristTravel = Math.max(wristTravel, Math.hypot(s.wristX - first.wristX, s.wristY - first.wristY));
-    if (wristTravel / slot.handSize > this.config.flickMaxWristTravel) return null;
+    const blocked =
+      this.fistLatched ||
+      timeMs - this.lastFistMs < fistCooldownMs ||
+      timeMs - this.pointSeenMs < fistAfterPointMs;
+    if (blocked || !slot?.fist || !slot.palmFacing) {
+      // Ride out a frame or two of lost tracking, but never past a pinch or a second hand.
+      const dropout = !blocked && handCount < 2 && !this.slots.some((s) => s.pinching);
+      if (!this.fistHold || !dropout || timeMs - this.fistHold.lastSeenMs > fistGraceMs) this.fistHold = null;
+      return this.fistHold ? Math.min(1, (this.fistHold.lastSeenMs - this.fistHold.startMs) / fistHoldMs) : 0;
+    }
 
-    // Still rotating the same way at the end (not the return stroke).
-    const prev = h[h.length - 2];
-    if (Math.sign(wrapAngle(last.theta - prev.theta)) !== Math.sign(dTheta)) return null;
+    this.fistHold = this.track(this.fistHold, slot, timeMs, fistMaxDrift);
+    const progress = (timeMs - this.fistHold.startMs) / fistHoldMs;
+    if (progress < 1) return progress;
 
-    return dTheta > 0 ? 1 : -1;
+    this.fistHold = null;
+    this.fistLatched = true;
+    this.latchedFistMs = timeMs;
+    this.lastFistMs = timeMs;
+    this.flash = { label: "FIST", untilMs: timeMs + this.config.fistLabelHoldMs };
+    events.push({ type: "fist" });
+    return 0;
   }
 
   // --- Gesture D: open-palm play / pause ------------------------------------------
   /** Returns hold progress 0..1. */
-  private detectPalm(events: GestureEvent[], timeMs: number, handCount: number): number {
-    const slot = this.slots.find((s) => s.present && s.missingFrames === 0) ?? null;
-    const isPalm = handCount === 1 && slot !== null && slot.openPalm;
+  private detectPalm(events: GestureEvent[], timeMs: number, slot: HandSlot | null, blocked: boolean): number {
+    const isPalm = slot !== null && slot.openPalm;
 
     // Latch: after a toggle, require the pose to be left for a few frames (or the hand to go).
     if (this.palmLatched) {
       this.palmReleaseCount = isPalm ? 0 : this.palmReleaseCount + 1;
       if (this.palmReleaseCount >= this.config.palmReleaseFrames) this.palmLatched = false;
     }
+    // Opening the hand after a fist is not a play / pause: that palm has to be lowered first.
+    if (isPalm && this.justMadeFist(timeMs)) {
+      this.palmLatched = true;
+      this.palmReleaseCount = 0;
+    }
 
-    const blocked =
-      this.palmLatched ||
-      this.mode.kind !== "none" ||
-      this.slots.some((s) => s.pinching) ||
-      timeMs - this.lastFlickMs < this.config.flickCooldownMs ||
-      timeMs - this.lastPinchEndMs < this.config.flickAfterPinchMs ||
-      timeMs - this.lastPalmMs < this.config.palmCooldownMs;
-
-    if (blocked || !isPalm || !slot?.palm) {
+    if (blocked || !isPalm || this.palmLatched || timeMs - this.lastPalmMs < this.config.palmCooldownMs) {
       this.palmHold = null;
       return 0;
     }
 
-    const hold = this.palmHold;
-    const drift = hold ? Math.hypot(slot.palm.x - hold.anchorX, slot.palm.y - hold.anchorY) / slot.handSize : 0;
-    const angleDrift = hold ? Math.abs(wrapAngle(slot.theta - hold.anchorTheta)) : 0;
-    if (
-      !hold ||
-      hold.slot !== slot ||
-      drift > this.config.palmMaxDrift ||
-      angleDrift > this.config.palmMaxAngleDrift
-    ) {
-      // (Re)start the hold from here: the hand must be still for the whole hold.
-      this.palmHold = { slot, startMs: timeMs, anchorX: slot.palm.x, anchorY: slot.palm.y, anchorTheta: slot.theta };
-      return 0;
-    }
-
-    const progress = (timeMs - hold.startMs) / this.config.palmHoldMs;
+    this.palmHold = this.track(this.palmHold, slot, timeMs, this.config.palmMaxDrift, this.config.palmMaxAngleDrift);
+    const progress = (timeMs - this.palmHold.startMs) / this.config.palmHoldMs;
     if (progress < 1) return progress;
 
     this.palmHold = null;
     this.palmLatched = true;
     this.palmReleaseCount = 0;
     this.lastPalmMs = timeMs;
-    for (const s of this.slots) s.angleHistory = [];
+    this.flash = { label: "PALM", untilMs: timeMs + this.config.palmLabelHoldMs };
     events.push({ type: "palm-toggle" });
     return 0;
+  }
+
+  // --- Gesture B: 4-way index point --------------------------------------------------
+  private detectPoint(events: GestureEvent[], timeMs: number, slot: HandSlot | null, blocked: boolean): void {
+    const direction = slot?.point ?? null;
+    // Closing into a pinch passes through a pointing shape.
+    const closing = slot !== null && slot.ratio < this.config.pinchExitRatio;
+    if (blocked || !slot || direction === null || closing || this.justMadeFist(timeMs)) {
+      this.pointHold = null;
+      this.pointDir = null;
+      return;
+    }
+
+    this.pointSeenMs = timeMs;
+    this.pointHold = this.track(direction === this.pointDir ? this.pointHold : null, slot, timeMs, this.config.pointMaxDrift);
+    this.pointDir = direction;
+    if (timeMs - this.pointHold.startMs < this.config.pointHoldMs) return;
+    if (timeMs - this.lastPointMs < this.config.pointCooldownMs) return;
+
+    this.lastPointMs = timeMs;
+    this.flash = { label: POINT_LABELS[direction], untilMs: timeMs + this.config.pointLabelHoldMs };
+    events.push({ type: "point", direction });
+  }
+
+  /** The hand is opening after a fist fired (or still closed from it). */
+  private justMadeFist(timeMs: number): boolean {
+    return timeMs - this.latchedFistMs < this.config.afterFistMs;
   }
 
   private label(timeMs: number): GestureLabel {
     if (this.mode.kind === "resize") return "RESIZE WINDOW";
     if (this.mode.kind === "drag") return "PINCH DRAG";
-    if (timeMs - this.lastFlickMs < this.config.flickLabelHoldMs) {
-      return this.lastFlickDir === 1 ? "FLICK NEXT" : "FLICK PREV";
-    }
-    if (timeMs - this.lastPalmMs < this.config.palmLabelHoldMs) return "PALM";
+    if (this.fistHold && this.fistHold.lastSeenMs - this.fistHold.startMs >= FIST_LABEL_DELAY_MS) return "FIST HOLD";
     if (this.palmHold) return "PALM HOLD";
+    if (this.flash && timeMs < this.flash.untilMs) return this.flash.label;
     const anyHand = this.slots.some((s) => s.present && s.missingFrames < this.config.lostHandFrames);
     return anyHand ? "IDLE" : "NO HAND";
   }
-}
-
-/** Mirrored x, matching what the user sees. */
-function screenX(p: HandPoint): number {
-  return 1 - p.x;
-}
-
-/** Palm centre in screen coords with x scaled by aspect (isotropic units). */
-function palmCentre(hand: readonly HandPoint[], aspect: number): { x: number; y: number } {
-  let x = 0;
-  let y = 0;
-  for (const i of PALM_POINTS) {
-    x += screenX(hand[i]);
-    y += hand[i].y;
-  }
-  return { x: (x / PALM_POINTS.length) * aspect, y: y / PALM_POINTS.length };
-}
-
-/** Isotropic distance between two raw landmarks. */
-function dist(a: HandPoint, b: HandPoint, aspect: number): number {
-  return Math.hypot((a.x - b.x) * aspect, a.y - b.y);
-}
-
-/**
- * All five fingers extended and the hand spread toward the camera (not edge-on):
- *  - index…pinky: tip clearly farther from the wrist than its PIP, and the finger is long
- *    relative to the palm (not curled toward the camera);
- *  - thumb: tip away from the index MCP and farther from the pinky MCP than the thumb IP is;
- *  - knuckle line (index MCP → pinky MCP) wide relative to hand size.
- */
-function isOpenPalm(hand: readonly HandPoint[], aspect: number, handSize: number): boolean {
-  const wrist = hand[WRIST];
-  for (const [mcp, pip, tip] of FINGERS) {
-    const tipDist = dist(wrist, hand[tip], aspect);
-    if (tipDist < dist(wrist, hand[pip], aspect) * 1.15) return false;
-    if (dist(hand[mcp], hand[tip], aspect) < handSize * 0.55) return false;
-  }
-  if (dist(hand[THUMB_TIP], hand[INDEX_MCP], aspect) < handSize * 0.45) return false;
-  if (dist(hand[THUMB_TIP], hand[PINKY_MCP], aspect) <= dist(hand[THUMB_IP], hand[PINKY_MCP], aspect)) return false;
-  if (dist(hand[INDEX_MCP], hand[PINKY_MCP], aspect) < handSize * 0.45) return false;
-  return true;
 }
 
 function wrapAngle(a: number): number {

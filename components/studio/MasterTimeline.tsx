@@ -4,18 +4,19 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { CLIP_MAX_SEC, CLIP_MIN_SEC } from "@/lib/audio/master-track";
 import { clamp, formatTime } from "@/lib/audio/time";
+import { snapOffset, timelineBeatSec, timelineViewSec, type LayerPreview } from "@/lib/audio/timeline";
 import { layerEnd } from "@/lib/audio/transitions";
 import type { MasterLayer, StudioSnapshot } from "@/types/audio";
 
 interface MasterTimelineProps {
   engine: AudioEngine;
   snapshot: StudioSnapshot;
+  /** A layer being moved or resized by hand gesture. */
+  gesturePreview: LayerPreview | null;
 }
 
 /** Edges within this many pixels of another edge (or the pin) stick to it. */
 const MAGNET_PX = 7;
-/** Shortest stretch of time the timeline shows. */
-const MIN_VIEW_SEC = 16;
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300];
 
 type Drag =
@@ -27,18 +28,17 @@ type Drag =
  * plays, drag its right edge to trim or repeat it (drums also have a front edge), and drag the ruler or the pin to move the pin.
  * A drag previews on screen and is sent to the engine on release, so playback is cut over only once.
  */
-export function MasterTimeline({ engine, snapshot }: MasterTimelineProps) {
-  const { master, snapToBars } = snapshot;
-  const { layers, durationSec, selectedLayerId, bpm } = master;
+export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimelineProps) {
+  const { layers, durationSec, selectedLayerId } = snapshot.master;
   const areaRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
 
   // The scale follows the committed layout, so it holds still during a drag.
-  const viewSec = Math.max(MIN_VIEW_SEC, durationSec * 1.2);
+  const viewSec = timelineViewSec(durationSec);
   const percent = (sec: number) => `${(sec / viewSec) * 100}%`;
   const tickStep = TICK_STEPS.find((step) => viewSec / step <= 12) ?? 600;
   const ticks = Array.from({ length: Math.floor(viewSec / tickStep) + 1 }, (_, i) => i * tickStep);
-  const beatSec = snapToBars && bpm ? 60 / bpm : null;
+  const beatSec = timelineBeatSec(snapshot);
 
   const width = () => areaRef.current?.getBoundingClientRect().width ?? 1;
   const secAt = (e: PointerEvent) => {
@@ -47,20 +47,12 @@ export function MasterTimeline({ engine, snapshot }: MasterTimelineProps) {
   };
 
   /** Nearest edge of another snippet (or the pin) within reach, else the nearest beat. `edges` move together. */
-  const snap = (id: string, edges: number[]): number => {
-    const reach = (MAGNET_PX / width()) * viewSec;
-    const targets = [0, engine.getMasterPositionSec()];
-    for (const other of layers) if (other.id !== id) targets.push(other.timelineStartSec, layerEnd(other));
-    let best: number | null = null;
-    for (const edge of edges) {
-      for (const target of targets) {
-        const delta = target - edge;
-        if (Math.abs(delta) <= reach && (best === null || Math.abs(delta) < Math.abs(best))) best = delta;
-      }
-    }
-    if (best !== null) return best;
-    return beatSec ? Math.round(edges[0] / beatSec) * beatSec - edges[0] : 0;
-  };
+  const snap = (id: string, edges: number[]): number =>
+    snapOffset(layers, id, edges, {
+      reachSec: (MAGNET_PX / width()) * viewSec,
+      beatSec,
+      pinSec: engine.getMasterPositionSec(),
+    });
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -153,7 +145,7 @@ export function MasterTimeline({ engine, snapshot }: MasterTimelineProps) {
 
         <ul aria-label="Snippets" role="listbox">
           {layers.map((layer) => {
-            const dragged = drag && drag.kind !== "pin" && drag.id === layer.id ? drag : null;
+            const dragged = drag && drag.kind !== "pin" && drag.id === layer.id ? drag : gesturePreview?.id === layer.id ? gesturePreview : null;
             return (
               <li key={layer.id} role="presentation" className="relative h-7 border-b border-ink/15">
                 <Clip

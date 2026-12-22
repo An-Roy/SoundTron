@@ -14,8 +14,8 @@ interface UseHandGesturesResult {
   status: TrackerStatus;
   error: string | null;
   label: GestureLabel;
-  /** Open-palm hold progress, 0..1 in 0.1 steps (state only changes per step, not per frame). */
-  palmProgress: number;
+  /** Open-palm or closed-fist hold progress, 0..1 in 0.1 steps (state only changes per step, not per frame). */
+  holdProgress: number;
   delegate: "GPU" | "CPU" | null;
   /** Start the camera. Call from a click handler (camera permission prompt). */
   start: () => void;
@@ -56,7 +56,7 @@ export function useHandGestures(
   const [status, setStatus] = useState<TrackerStatus>("off");
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState<GestureLabel>("NO HAND");
-  const [palmProgress, setPalmProgress] = useState(0);
+  const [holdProgress, setHoldProgress] = useState(0);
   const [delegate, setDelegate] = useState<"GPU" | "CPU" | null>(null);
 
   const sessionRef = useRef<Session | null>(null);
@@ -105,7 +105,7 @@ export function useHandGestures(
     teardown(session);
     setStatus("off");
     setLabel("NO HAND");
-    setPalmProgress(0);
+    setHoldProgress(0);
     setDelegate(null);
   }, [teardown]);
 
@@ -193,10 +193,10 @@ export function useHandGestures(
             lastLabel = result.label;
             setLabel(result.label);
           }
-          const progress = Math.round(result.palmHoldProgress * 10) / 10;
+          const progress = Math.round(result.holdProgress * 10) / 10;
           if (progress !== lastProgress) {
             lastProgress = progress;
-            setPalmProgress(progress);
+            setHoldProgress(progress);
           }
           drawHands(canvasRef.current, video, hands, result.hands, loaded.connections);
         };
@@ -222,7 +222,7 @@ export function useHandGestures(
     };
   }, [teardown]);
 
-  return { status, error, label, palmProgress, delegate, start, stop };
+  return { status, error, label, holdProgress, delegate, start, stop };
 }
 
 // -----------------------------------------------------------------------------

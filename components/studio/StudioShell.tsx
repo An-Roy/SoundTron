@@ -78,8 +78,8 @@ function Studio({ engine, snapshot, onGrab, onCameraRunningChange }: StudioProps
   const dragging = useFileDrop(crate.addFiles);
 
   return (
-    <GesturePanel engine={engine} snapshot={snapshot} onCameraRunningChange={onCameraRunningChange}>
-      {({ cameraPlate, cameraError }) => (
+    <GesturePanel engine={engine} snapshot={snapshot} onGrab={onGrab} onCameraRunningChange={onCameraRunningChange}>
+      {({ cameraPlate, cameraError, layerPreview }) => (
         <VoiceCommandBar engine={engine} snapshot={snapshot}>
           {({ micPlate, talkback }) => (
             <>
@@ -118,7 +118,7 @@ function Studio({ engine, snapshot, onGrab, onCameraRunningChange }: StudioProps
                         <div inert={onMaster} className={`min-w-0 ${onMaster ? "invisible" : ""}`}>
                           <Waveform engine={engine} snapshot={snapshot} />
                         </div>
-                        {onMaster && <MasterTimeline engine={engine} snapshot={snapshot} />}
+                        {onMaster && <MasterTimeline engine={engine} snapshot={snapshot} gesturePreview={layerPreview} />}
                       </div>
                       <div className="flex flex-col gap-2">
                         <div role="group" aria-label="Deck" className="grid grid-cols-2 gap-1.5">
@@ -165,7 +165,7 @@ function Studio({ engine, snapshot, onGrab, onCameraRunningChange }: StudioProps
 
 const DECKS: Record<DeckMode, { label: string; title: string }> = {
   source: { label: "Source", title: "Audition the loaded track. Space bar and open palm control this deck." },
-  master: { label: "Master", title: "Arrange and play your snippets. Space bar and open palm control this deck." },
+  master: { label: "Master", title: "Arrange and play your snippets. Space bar and hand gestures control this deck." },
 };
 
 /** Latching key that puts a deck on the bottom panel. */

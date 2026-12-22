@@ -8,13 +8,20 @@
 /** Lifecycle of the webcam + Hand Landmarker pipeline. */
 export type TrackerStatus = "off" | "starting" | "running" | "error";
 
+/** Where the index finger points on the mirrored screen. */
+export type PointDirection = "left" | "right";
+
 /**
- * Recognizer state for the HUD. Three gestures:
- *  A) PINCH DRAG     one hand pinching, moves the grab window
- *  B) FLICK NEXT/PREV wrist flick, cycles drum loops
- *  C) RESIZE WINDOW  both hands pinching, spreads / squeezes the grab window length
+ * Recognizer state for the HUD. Gestures, highest priority first:
+ *  C) RESIZE WINDOW   both hands pinching, spreads / squeezes the grab window length
+ *  A) PINCH DRAG      one hand pinching, moves the grab window
+ *  E) FIST HOLD → FIST  closed fist, palm side to the camera, held still ~500 ms: grabs the current
+ *     sample onto the Master Track, or on the Master deck deletes the active layer
  *  D) PALM HOLD → PALM  open palm held still ~400 ms, toggles play / pause
- *     (the HUD renders "PALM" as "PALM — PLAYING" / "PALM — PAUSED" from engine state)
+ *     (the HUD fills in what is playing from engine state)
+ *  B) POINT PREV / NEXT  only the index finger out, pointing left / right through the drum loops,
+ *     or on the Master deck through the layers
+ * What a gesture does on each deck is decided in GesturePanel, which also words the HUD.
  * plus IDLE (hand visible, nothing active) and NO HAND.
  */
 export type GestureLabel =
@@ -22,12 +29,12 @@ export type GestureLabel =
   | "IDLE"
   | "PINCH DRAG"
   | "RESIZE WINDOW"
-  | "FLICK NEXT"
-  | "FLICK PREV"
+  | "POINT PREV"
+  | "POINT NEXT"
+  | "FIST HOLD"
+  | "FIST"
   | "PALM HOLD"
   | "PALM";
-
-export type FlickDirection = 1 | -1;
 
 /** Discrete outputs of the gesture recognizer for one video frame. */
 export type GestureEvent =
@@ -40,7 +47,10 @@ export type GestureEvent =
   /** `scale`: smoothed current distance / starting distance (>1 = hands moved apart). */
   | { type: "resize-move"; scale: number }
   | { type: "resize-end" }
-  | { type: "flick"; direction: FlickDirection }
+  /** Fires once per pointing hold, then again every `pointCooldownMs` while the finger stays out. */
+  | { type: "point"; direction: PointDirection }
+  /** Closed fist held still long enough. Fires once per fist. */
+  | { type: "fist" }
   /** Open palm held still long enough: toggle playback. */
   | { type: "palm-toggle" };
 
@@ -48,7 +58,7 @@ export type GestureEvent =
 export interface HandInput {
   /** 21 landmarks in RAW camera coordinates (unmirrored), as MediaPipe returns them. */
   landmarks: readonly HandPoint[];
-  /** MediaPipe handedness category ("Left" / "Right"), used to keep hand identity stable. */
+  /** MediaPipe handedness category ("Left" / "Right"), used to tell the palm from the back of the hand. */
   handedness: string | null;
 }
 
@@ -59,11 +69,11 @@ export interface HandView {
 
 export interface GestureFrameResult {
   events: GestureEvent[];
-  /** Label for the HUD, including the brief "FLICK …" hold after a flick fires. */
+  /** Label for the HUD, including the brief confirmation after a gesture fires. */
   label: GestureLabel;
   hands: HandView[];
-  /** 0..1 progress of the open-palm hold (0 when no hold is in progress). */
-  palmHoldProgress: number;
+  /** 0..1 progress of the open-palm or closed-fist hold (0 when neither is in progress). */
+  holdProgress: number;
 }
 
 /** Tunables for the recognizer. Distances are screen-normalized unless noted. */
@@ -76,20 +86,34 @@ export interface GestureConfig {
   pinchEnterFrames: number;
   pinchExitFrames: number;
 
-  /** Flick: look-back window for the hand-angle history. */
-  flickWindowMs: number;
-  /** Minimum change of the wrist→middle-finger angle within the window (radians). */
-  flickMinAngle: number;
-  /** Minimum peak angular velocity within the window (radians / second). */
-  flickMinAngularVelocity: number;
-  /** Maximum wrist travel within the window, relative to hand size (keeps arm swings out). */
-  flickMaxWristTravel: number;
-  /** Flicks are ignored for this long after the previous flick. */
-  flickCooldownMs: number;
-  /** Flicks are ignored for this long after a pinch / resize ends (the release is not a flick). */
-  flickAfterPinchMs: number;
-  /** How long the HUD keeps showing "FLICK …" after it fires. */
-  flickLabelHoldMs: number;
+  /** Palm and point gestures are ignored for this long after a pinch / resize ends. */
+  afterPinchMs: number;
+
+  /** The finger must point the same way, with the hand steady, for this long before it counts. */
+  pointHoldMs: number;
+  /** Minimum time between two point steps, in any direction. */
+  pointCooldownMs: number;
+  /** Max palm drift while the point settles, relative to hand size. */
+  pointMaxDrift: number;
+  /** How long the HUD keeps showing a point step. */
+  pointLabelHoldMs: number;
+
+  /** Closed fist must be held this long before it fires. */
+  fistHoldMs: number;
+  /** Minimum time between two fist events. */
+  fistCooldownMs: number;
+  /** The fist must be open (or out of view) this long before another one can arm. */
+  fistReleaseMs: number;
+  /** A detection dropout shorter than this does not restart the hold. */
+  fistGraceMs: number;
+  /** Folding a pointing finger away makes a fist, so fists are ignored for this long after pointing. */
+  fistAfterPointMs: number;
+  /** Max palm drift during the hold, relative to hand size. */
+  fistMaxDrift: number;
+  /** Opening the hand after a fist fired is not a palm or point gesture until this long after the fist opened. */
+  afterFistMs: number;
+  /** How long the HUD shows what the fist did. */
+  fistLabelHoldMs: number;
 
   /** Ignore two-hand resize when the pinch points start closer than this (hands overlapping). */
   resizeMinStartDistance: number;
