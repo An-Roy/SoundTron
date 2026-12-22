@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type * as ToneNS from "tone";
+import { KEY } from "./ui";
 
 export interface DiagnosticEvent {
   at: number;
@@ -32,16 +33,17 @@ interface VoiceDiagnosticsProps {
   lastSent: string | null;
   lastCorrections: string | null;
   onClear: () => void;
+  /** Extra action shown under the log. */
+  footer?: ReactNode;
 }
 
-const fmtDb = (db: number) => (Number.isFinite(db) ? `${db.toFixed(1)} dB` : "silent");
+const fmtDb = (db: number) => (db > -100 ? `${db.toFixed(1)} dB` : "silent");
 
 /**
- * Collapsible live readout for debugging on real hardware: is the studio actually producing sound,
+ * Signal log: a bounded live readout for debugging on real hardware: is the studio actually producing sound,
  * which mic and output the browser is using, and every speech recognizer event.
  */
-export function VoiceDiagnostics({ events, voiceMode, studioPlaying, lastHeard, lastSent, lastCorrections, onClear }: VoiceDiagnosticsProps) {
-  const [open, setOpen] = useState(false);
+export function VoiceDiagnostics({ events, voiceMode, studioPlaying, lastHeard, lastSent, lastCorrections, onClear, footer }: VoiceDiagnosticsProps) {
   const [audio, setAudio] = useState<AudioReadout | null>(null);
   const [devices, setDevices] = useState<DeviceReadout | null>(null);
   const [copied, setCopied] = useState(false);
@@ -49,7 +51,6 @@ export function VoiceDiagnostics({ events, voiceMode, studioPlaying, lastHeard, 
 
   // Meter on Tone's master output: what the studio sends to the sound card, after master volume.
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     let meter: ToneNS.Meter | null = null;
     let timer: number | null = null;
@@ -91,7 +92,7 @@ export function VoiceDiagnostics({ events, voiceMode, studioPlaying, lastHeard, 
         meter.dispose();
       }
     };
-  }, [open]);
+  }, []);
 
   const readDevices = useCallback(async () => {
     try {
@@ -108,12 +109,11 @@ export function VoiceDiagnostics({ events, voiceMode, studioPlaying, lastHeard, 
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- async device probe while the panel is open
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async device probe
     void readDevices();
     navigator.mediaDevices?.addEventListener?.("devicechange", readDevices);
     return () => navigator.mediaDevices?.removeEventListener?.("devicechange", readDevices);
-  }, [open, readDevices, voiceMode]);
+  }, [readDevices, voiceMode]);
 
   const resumeAudio = () => {
     void toneRef.current?.getContext().resume();
@@ -147,68 +147,67 @@ export function VoiceDiagnostics({ events, voiceMode, studioPlaying, lastHeard, 
 
   const playing = audio !== null && Number.isFinite(audio.outputDb) && audio.outputDb > -60;
 
+  const rows: Array<[label: string, value: ReactNode]> = [
+    ["Output", audio ? `${fmtDb(audio.outputDb)}${playing ? ", sound is leaving the app" : ""}` : "…"],
+    [
+      "Audio",
+      <>
+        {audio
+          ? `${audio.contextState}, ${audio.sampleRate} Hz, clock ${audio.clockMoving ? "moving" : "STALLED"}, device ${audio.sink}`
+          : "…"}
+        {audio && audio.contextState !== "running" && (
+          <button type="button" onClick={resumeAudio} className="ml-2 underline">
+            resume
+          </button>
+        )}
+      </>,
+    ],
+    ["Master", audio ? `${audio.masterDb.toFixed(1)} dB${audio.masterMuted ? " (muted)" : ""}` : "…"],
+    ["Mic", devices?.input ?? "…"],
+    ["Speakers", devices?.output ?? "…"],
+    ["Heard", lastHeard ?? "-"],
+    ["Sent", lastSent ?? "-"],
+    ["Fixes", lastCorrections ?? "-"],
+  ];
+
   return (
-    <div className="px-1 text-xs">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="text-zinc-500 hover:text-zinc-300">
-        {open ? "Hide diagnostics" : "Diagnostics"}
-      </button>
-      {open && (
-        <div className="mt-2 flex flex-col gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 font-mono text-[11px] text-zinc-300">
-          <div className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1">
-            <span className="text-zinc-500">Studio output</span>
-            <span className={playing ? "text-emerald-300" : "text-zinc-400"}>
-              {audio ? `${fmtDb(audio.outputDb)} ${playing ? "(sound is leaving the app)" : ""}` : "…"}
-            </span>
-            <span className="text-zinc-500">Transport</span>
-            <span>{studioPlaying ? "playing" : "stopped (press Play loop to test sound)"}</span>
-            <span className="text-zinc-500">Audio context</span>
-            <span className={audio && audio.contextState !== "running" ? "text-amber-300" : ""}>
-              {audio
-                ? `${audio.contextState}, ${audio.sampleRate} Hz, clock ${audio.clockMoving ? "moving" : "STALLED"}, output device: ${audio.sink}`
-                : "…"}
-              {audio && audio.contextState !== "running" && (
-                <button type="button" onClick={resumeAudio} className="ml-2 underline">
-                  resume
-                </button>
-              )}
-            </span>
-            <span className="text-zinc-500">Master volume</span>
-            <span>{audio ? `${audio.masterDb.toFixed(1)} dB${audio.masterMuted ? " (muted)" : ""}` : "…"}</span>
-            <span className="text-zinc-500">Mic in use</span>
-            <span>{devices?.input ?? "…"}</span>
-            <span className="text-zinc-500">Sound output</span>
-            <span>{devices?.output ?? "…"}</span>
-            <span className="text-zinc-500">Last heard</span>
-            <span>{lastHeard ?? "-"}</span>
-            <span className="text-zinc-500">Sent to AI</span>
-            <span>{lastSent ?? "-"}</span>
-            <span className="text-zinc-500">Corrections</span>
-            <span>{lastCorrections ?? "-"}</span>
-          </div>
-          <div className="max-h-40 overflow-y-auto border-t border-zinc-800 pt-2">
-            {events.length === 0 ? (
-              <p className="text-zinc-600">No recognizer events yet. Enable Voice AI.</p>
-            ) : (
-              events
-                .slice()
-                .reverse()
-                .map((e, i) => (
-                  <p key={`${e.at}-${i}`}>
-                    <span className="text-zinc-600">{new Date(e.at).toLocaleTimeString()}</span> {e.text}
-                  </p>
-                ))
-            )}
-          </div>
-          <div className="flex gap-3">
-            <button type="button" onClick={copy} className="text-cyan-300 hover:text-cyan-100">
-              {copied ? "Copied" : "Copy report"}
-            </button>
-            <button type="button" onClick={onClear} className="text-zinc-500 hover:text-zinc-300">
-              Clear log
-            </button>
-          </div>
+    <section aria-label="Signal log" className="faceplate faceplate-metal shrink-0 p-2">
+      <div className="flex items-center justify-between px-1 pb-1.5">
+        <h2 className="font-serif text-lg leading-none">Signal log</h2>
+        <div className="flex gap-1.5">
+          <button type="button" onClick={copy} className={`h-6 px-2 text-[10px] ${KEY}`}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <button type="button" onClick={onClear} className={`h-6 px-2 text-[10px] ${KEY}`}>
+            Clear
+          </button>
         </div>
-      )}
-    </div>
+      </div>
+      <div className="lcd scroller h-[72px] short:h-[38px] px-2 py-1.5 text-[10px] leading-snug">
+        <dl className="grid grid-cols-[3.6rem_minmax(0,1fr)] gap-x-2">
+          {rows.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="opacity-65">{label}</dt>
+              <dd className="break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-1.5 border-t border-current/25 pt-1.5">
+          {events.length === 0 ? (
+            <p className="opacity-65">Speech events appear here once the mic is live.</p>
+          ) : (
+            events
+              .slice()
+              .reverse()
+              .map((e, i) => (
+                <p key={`${e.at}-${i}`} className="break-words">
+                  <span className="opacity-65">{new Date(e.at).toLocaleTimeString()}</span> {e.text}
+                </p>
+              ))
+          )}
+        </div>
+        {footer && <div className="mt-1.5 border-t border-current/25 pt-1.5">{footer}</div>}
+      </div>
+    </section>
   );
 }

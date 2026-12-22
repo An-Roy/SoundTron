@@ -1,34 +1,319 @@
 @import "tailwindcss";
 
+/* Small laptop windows: tighten the racks so the crate and pads keep a useful height. */
+@custom-variant short (@media (min-width: 1024px) and (max-height: 760px));
+
 :root {
-  --background: #09090b;
-  --foreground: #e4e4e7;
-  color-scheme: dark;
+  color-scheme: light;
+  /* Paper grain: static SVG noise, tiled. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .22 0 0 0 0 .1 0 0 0 .34 -.08'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+  /* Brushed anodized metal: the same noise, stretched along one axis. */
+  --brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Cfilter id='b'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .22 0 0 0 0 .1 0 0 0 .34 -.1'/%3E%3C/filter%3E%3Crect width='400' height='200' filter='url(%23b)'/%3E%3C/svg%3E");
+}
+
+/* Control-room palette: parchment and putty faceplates, espresso ink, one oxblood enamel. */
+@theme {
+  --color-parchment: #f4efe6;
+  --color-putty: #e8e0d2;
+  --color-putty-dark: #cfc3b0;
+  --color-ink: #1e1916;
+  --color-ink-soft: #5c5046;
+  --color-maroon: #6e1e2e;
+  --color-maroon-dark: #4a121d;
+  --color-maroon-light: #9e3a4d;
+  --color-ivory: #f7eedd;
+  --color-lcd: #2a201b;
+
+  --animate-pill-in: pill-in 180ms ease-out;
+  --animate-hud-in: hud-in 600ms ease-out;
+  --animate-platter: platter 1.8s linear infinite;
+  --animate-platter-slow: platter 14s linear infinite;
+
+  @keyframes pill-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  @keyframes hud-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes platter {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
 body {
+  background: var(--color-putty);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+}
+
+@layer components {
+  /* Solid module faceplate: paper grain, a lit top edge and a warm contact shadow. */
+  .faceplate {
+    border: 1px solid rgb(30 25 22 / 0.42);
+    border-radius: 6px;
+    background:
+      var(--grain),
+      linear-gradient(178deg, #f8f4ec, var(--color-parchment) 40%, #ebe3d5);
+    box-shadow:
+      inset 0 1px 0 #fffdf8,
+      inset 0 -2px 0 rgb(74 50 34 / 0.12),
+      0 1px 1px rgb(46 28 18 / 0.3),
+      0 10px 22px -8px rgb(46 28 18 / 0.4);
+  }
+  .faceplate-metal {
+    background:
+      var(--brushed),
+      linear-gradient(180deg, #efe8db, var(--color-putty) 45%, #d8cdbb);
+  }
+  .faceplate-oxblood {
+    border-color: #2f0a12;
+    color: var(--color-ivory);
+    background:
+      var(--grain),
+      linear-gradient(172deg, #7f2738, var(--color-maroon) 45%, #57151f);
+    box-shadow:
+      inset 0 1px 0 rgb(255 214 206 / 0.3),
+      inset 0 -2px 0 rgb(0 0 0 / 0.25),
+      0 1px 1px rgb(46 28 18 / 0.35),
+      0 10px 22px -8px rgb(46 28 18 / 0.5);
+  }
+
+  /* Engraved divider: a dark cut with a lit lower lip. */
+  .engraved {
+    border-bottom: 1px solid rgb(30 25 22 / 0.32);
+    box-shadow: 0 1px 0 rgb(255 253 248 / 0.8);
+  }
+
+  /* Recess cut into a faceplate, for lists and pad banks. */
+  .well {
+    border: 1px solid rgb(30 25 22 / 0.3);
+    border-radius: 4px;
+    background: rgb(96 72 52 / 0.13);
+    box-shadow:
+      inset 0 2px 5px rgb(46 28 18 / 0.28),
+      0 1px 0 rgb(255 253 248 / 0.8);
+  }
+
+  /* Backlit readout window. */
+  .lcd {
+    border: 1px solid #120d0a;
+    border-radius: 4px;
+    color: #f0dfc3;
+    background: linear-gradient(180deg, #1f1713, var(--color-lcd) 40%, #30251f);
+    box-shadow:
+      inset 0 2px 6px rgb(0 0 0 / 0.65),
+      0 1px 0 rgb(255 253 248 / 0.7);
+  }
+
+  /* Molded keycap: thick lower lip that disappears as the key travels down. */
+  .keycap {
+    border: 1px solid rgb(30 25 22 / 0.5);
+    border-radius: 5px;
+    color: var(--color-ink);
+    background: linear-gradient(180deg, #fffcf5, #eee6d8 55%, #ded3c1);
+    box-shadow:
+      inset 0 1px 0 #fff,
+      0 3px 0 #a89984,
+      0 5px 6px rgb(46 28 18 / 0.32);
+    transition:
+      transform 70ms ease-out,
+      box-shadow 70ms ease-out,
+      filter 120ms;
+  }
+  .keycap:hover {
+    filter: brightness(1.03);
+  }
+  .keycap:active,
+  .keycap[data-latched="true"] {
+    transform: translateY(2px);
+    box-shadow:
+      inset 0 2px 4px rgb(46 28 18 / 0.3),
+      0 1px 0 #a89984;
+  }
+  .keycap-oxblood {
+    border-color: #2f0a12;
+    color: var(--color-ivory);
+    background: linear-gradient(180deg, #8a2c3f, var(--color-maroon) 55%, #5c1724);
+    box-shadow:
+      inset 0 1px 0 rgb(255 214 206 / 0.4),
+      0 3px 0 #38101a,
+      0 5px 6px rgb(46 28 18 / 0.4);
+  }
+  .keycap-oxblood:active,
+  .keycap-oxblood[data-latched="true"] {
+    background: linear-gradient(180deg, var(--color-maroon-dark), #611a28);
+    box-shadow:
+      inset 0 2px 5px rgb(0 0 0 / 0.5),
+      0 1px 0 #38101a;
+  }
+
+  /* Rubber sampler pad; lit from underneath in oxblood when its loop is loaded. */
+  .pad {
+    border: 1px solid rgb(30 25 22 / 0.55);
+    border-radius: 6px;
+    background: radial-gradient(120% 100% at 50% 0%, #ddd1be, #c4b7a2);
+    box-shadow:
+      inset 0 1px 0 rgb(255 253 248 / 0.75),
+      inset 0 -3px 5px rgb(74 50 34 / 0.2),
+      0 2px 0 #8f806b,
+      0 3px 5px rgb(46 28 18 / 0.3);
+    transition:
+      transform 60ms ease-out,
+      box-shadow 60ms ease-out,
+      background 160ms;
+  }
+  .pad:hover {
+    background: radial-gradient(120% 100% at 50% 0%, #e6dbc9, #cdc0ab);
+  }
+  .pad:active {
+    transform: translateY(2px);
+    box-shadow: inset 0 2px 6px rgb(46 28 18 / 0.4);
+  }
+  .pad[aria-pressed="true"] {
+    border-color: #2f0a12;
+    color: var(--color-ivory);
+    background: radial-gradient(110% 110% at 50% 35%, var(--color-maroon-light), var(--color-maroon) 60%, var(--color-maroon-dark));
+    box-shadow:
+      inset 0 1px 0 rgb(255 214 206 / 0.4),
+      0 1px 0 #38101a,
+      0 0 12px rgb(158 58 77 / 0.55);
+  }
+
+  /* Recessed status lamp. */
+  .lamp {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #6b4a48, #35191c 70%);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.6),
+      0 0 0 2px rgb(30 25 22 / 0.22),
+      0 1px 0 2px rgb(255 253 248 / 0.5);
+  }
+  .lamp-on {
+    background: radial-gradient(circle at 38% 32%, #ffc9c4, #d2465f 38%, #8d2238 80%);
+    box-shadow:
+      0 0 0 2px rgb(30 25 22 / 0.28),
+      0 0 9px 2px rgb(190 62 86 / 0.7);
+  }
+
+  /* Broadcast sign glass: dark until lit. */
+  .sign {
+    border: 1px solid #1a0a0c;
+    border-radius: 3px;
+    color: #a98f86;
+    background: linear-gradient(180deg, #33201f, #41292a);
+    box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.55);
+    transition:
+      background 200ms,
+      color 200ms,
+      box-shadow 200ms;
+  }
+  .sign-ready {
+    color: #f3d9cf;
+    background: linear-gradient(180deg, #4a1a24, #5d2230);
+  }
+  .sign-lit {
+    color: #fff4e4;
+    background: radial-gradient(90% 140% at 50% 50%, #b8405a, #8a2539 70%, #6e1e2e);
+    box-shadow:
+      inset 0 0 8px rgb(255 190 180 / 0.45),
+      0 0 14px rgb(174 58 82 / 0.6);
+  }
+
+  /* Mixer fader: a machined slot with detents and a ribbed cap. */
+  .fader {
+    appearance: none;
+    height: 26px;
+    background:
+      linear-gradient(#1e1916, #3a2f28) center / 100% 4px no-repeat,
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px calc((100% - 1px) / 14)) center / calc(100% - 14px) 14px no-repeat;
+    cursor: pointer;
+  }
+  .fader::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 26px;
+    border-radius: 3px;
+    border: 1px solid #1e1916;
+    background: linear-gradient(90deg, #fffaf0, #d9cdb9 40%, var(--color-maroon) 40% 60%, #d9cdb9 60%, #bcae98);
+    box-shadow: 0 2px 4px rgb(30 18 12 / 0.5);
+  }
+  .fader::-moz-range-thumb {
+    width: 14px;
+    height: 24px;
+    border-radius: 3px;
+    border: 1px solid #1e1916;
+    background: linear-gradient(90deg, #fffaf0, #d9cdb9 40%, var(--color-maroon) 40% 60%, #d9cdb9 60%, #bcae98);
+    box-shadow: 0 2px 4px rgb(30 18 12 / 0.5);
+  }
+
+  /* Scroll wheel for the crate, pad bank and logs. */
+  .scroller {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .scroller::-webkit-scrollbar {
+    width: 11px;
+  }
+  .scroller::-webkit-scrollbar-track {
+    border-left: 1px solid rgb(30 25 22 / 0.25);
+    background: rgb(46 28 18 / 0.12);
+  }
+  .scroller::-webkit-scrollbar-thumb {
+    border: 1px solid #2f0a12;
+    border-radius: 3px;
+    background:
+      repeating-linear-gradient(0deg, rgb(255 226 214 / 0.28) 0 1px, transparent 1px 4px),
+      linear-gradient(90deg, #8a2c3f, var(--color-maroon) 55%, var(--color-maroon-dark));
+  }
+}
+
+/* Camera-off backdrop. */
+.stage-paper {
   background:
-    radial-gradient(ellipse at top, rgba(34, 211, 238, 0.08), transparent 60%),
-    var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans), system-ui, sans-serif;
+    var(--grain),
+    radial-gradient(70% 80% at 50% 38%, #f8f3ea, var(--color-putty) 62%, #d3c6b2);
+}
+.analog-wave {
+  animation: wave-drift linear infinite;
+}
+@keyframes wave-drift {
+  to {
+    transform: translateX(-1600px);
+  }
+}
+.spin-origin {
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 /* wavesurfer regions render in a shadow root; ::part() styles them */
 ::part(region) {
-  border-left: 2px solid #22d3ee;
-  border-right: 2px solid #22d3ee;
+  border-left: 3px solid var(--color-maroon);
+  border-right: 3px solid var(--color-maroon);
+  border-radius: 3px;
 }
-::part(region-content) {
-  font-family: var(--font-mono), monospace;
-  font-size: 10px;
-  letter-spacing: 0.2em;
-  color: #67e8f9;
+
+@media (prefers-reduced-motion: reduce) {
+  .analog-wave,
+  .animate-platter,
+  .animate-platter-slow {
+    animation: none;
+  }
 }

@@ -17,7 +17,7 @@ interface WaveformProps {
 }
 
 const REGION_ID = "grab-region";
-const REGION_COLOR = "rgba(34, 211, 238, 0.18)";
+const REGION_COLOR = "rgba(110, 30, 46, 0.2)";
 
 /**
  * Visual waveform + draggable grab region.
@@ -48,10 +48,10 @@ export function Waveform({ engine, snapshot }: WaveformProps) {
       const regions = Regions.create();
       const ws = WaveSurferCtor.create({
         container: containerRef.current,
-        height: 140,
-        waveColor: "#3f3f46",
-        progressColor: "#22d3ee",
-        cursorColor: "#f472b6",
+        height: 52,
+        waveColor: "#9C8B77",
+        progressColor: "#4A3C32",
+        cursorColor: "#6E1E2E",
         cursorWidth: 2,
         barWidth: 2,
         barGap: 1,
@@ -62,8 +62,9 @@ export function Waveform({ engine, snapshot }: WaveformProps) {
         plugins: [
           regions,
           TimelinePlugin.create({
-            height: 18,
-            style: { color: "#71717a", fontSize: "10px" },
+            height: 16,
+            style: { color: "#5C5046", fontSize: "10px" },
+            secondaryLabelOpacity: 0.7,
             formatTimeCallback: (s: number) => formatTime(s),
           }),
         ],
@@ -124,7 +125,6 @@ export function Waveform({ engine, snapshot }: WaveformProps) {
           resize: true,
           minLength: REGION_MIN_SEC,
           maxLength: REGION_MAX_SEC,
-          content: "GRAB",
         });
         ws.setTime(engine.getPositionSec());
         setRenderedLoadId(data.loadId);
@@ -171,15 +171,15 @@ export function Waveform({ engine, snapshot }: WaveformProps) {
   const hasTrack = snapshot.track !== null;
 
   return (
-    <div className="relative rounded-xl border border-zinc-800 bg-zinc-950/80 p-3">
+    <div className="well relative min-h-[76px] min-w-0 px-2 py-1">
       <div ref={containerRef} className={hasTrack ? "" : "pointer-events-none opacity-30"} />
       {!hasTrack && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-500">
-          {snapshot.trackStatus === "loading" ? "Decoding audio…" : "Load a track or drop an MP3 / WAV to see its waveform"}
+        <div className="absolute inset-0 flex items-center justify-center px-4 text-center font-serif text-xl italic text-ink-soft">
+          {snapshot.trackStatus === "loading" ? "Decoding audio…" : "Pull a record from the crate, or drop one in"}
         </div>
       )}
       {hasTrack && snapshot.trackStatus === "loading" && (
-        <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-zinc-950/70 text-sm text-zinc-300">
+        <div className="absolute inset-0 flex items-center justify-center bg-putty/85 font-serif text-xl italic">
           Decoding audio…
         </div>
       )}

@@ -33,7 +33,7 @@ interface Session {
 
 const CAMERA_CONSTRAINTS: MediaStreamConstraints = {
   audio: false,
-  video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+  video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
 };
 
 /**
@@ -229,9 +229,12 @@ export function useHandGestures(
 // Drawing
 // -----------------------------------------------------------------------------
 
-const BONE_COLOR = "rgba(34, 211, 238, 0.85)"; // cyan-400
-const JOINT_COLOR = "#f4f4f5";
-const PINCH_COLOR = "#f472b6"; // pink-400
+const BONE_COLOR = "rgba(247, 238, 221, 0.92)"; // warm ivory
+const JOINT_COLOR = "#6E1E2E"; // deep maroon
+const JOINT_RING = "#F7EEDD";
+const PINCH_COLOR = "#9E3A4D"; // lighter maroon, for the pinch link
+/** Soft charcoal edge, so the ivory lines stay visible against a bright room. */
+const EDGE_COLOR = "rgba(28, 27, 24, 0.28)";
 
 /**
  * Draws the 21 landmarks + skeleton of every detected hand in raw camera coordinates.
@@ -266,10 +269,9 @@ function drawHand(
   connections: ReadonlyArray<{ start: number; end: number }>,
   pinching: boolean,
 ): void {
-  const scale = Math.max(1, w / 320);
+  // Line widths are in video pixels; the feed fills the window, so keep them thin.
+  const scale = Math.max(1, w / 640);
   ctx.lineCap = "round";
-  ctx.lineWidth = 2.5 * scale;
-  ctx.strokeStyle = BONE_COLOR;
   ctx.beginPath();
   for (const { start, end } of connections) {
     const a = hand[start];
@@ -278,15 +280,23 @@ function drawHand(
     ctx.moveTo(a.x * w, a.y * h);
     ctx.lineTo(b.x * w, b.y * h);
   }
+  ctx.lineWidth = 2.6 * scale;
+  ctx.strokeStyle = EDGE_COLOR;
+  ctx.stroke();
+  ctx.lineWidth = 1.2 * scale;
+  ctx.strokeStyle = BONE_COLOR;
   ctx.stroke();
 
   for (let i = 0; i < hand.length; i++) {
     const p = hand[i];
     const isPinchTip = i === 4 || i === 8;
     ctx.beginPath();
-    ctx.arc(p.x * w, p.y * h, (isPinchTip ? 4.5 : 3) * scale, 0, Math.PI * 2);
+    ctx.arc(p.x * w, p.y * h, (isPinchTip ? (pinching ? 5 : 3.8) : 2.7) * scale, 0, Math.PI * 2);
     ctx.fillStyle = isPinchTip && pinching ? PINCH_COLOR : JOINT_COLOR;
     ctx.fill();
+    ctx.lineWidth = 0.8 * scale;
+    ctx.strokeStyle = JOINT_RING;
+    ctx.stroke();
   }
 
   // Pinch link between thumb tip and index tip.
@@ -295,8 +305,8 @@ function drawHand(
   if (thumb && index) {
     ctx.beginPath();
     ctx.setLineDash(pinching ? [] : [4 * scale, 4 * scale]);
-    ctx.lineWidth = (pinching ? 3 : 1.5) * scale;
-    ctx.strokeStyle = pinching ? PINCH_COLOR : "rgba(244, 114, 182, 0.5)";
+    ctx.lineWidth = (pinching ? 2 : 1) * scale;
+    ctx.strokeStyle = pinching ? PINCH_COLOR : "rgba(158, 58, 77, 0.65)";
     ctx.moveTo(thumb.x * w, thumb.y * h);
     ctx.lineTo(index.x * w, index.y * h);
     ctx.stroke();

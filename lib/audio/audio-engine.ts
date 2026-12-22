@@ -54,7 +54,8 @@ interface LoadTrackOptions {
  *
  * Wavesurfer is used only as a visual (it is fed pre-computed peaks and never plays audio).
  *
- * Create it with `new AudioEngine(Tone)` only after `Tone.start()` has resolved inside a user gesture.
+ * It may be created while the AudioContext is still suspended (tracks decode fine); sound starts once
+ * `Tone.start()` has run inside a user gesture (see `useAudioEngine`).
  */
 export class AudioEngine {
   private readonly tone: ToneModule;

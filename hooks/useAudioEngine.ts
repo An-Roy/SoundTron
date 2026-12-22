@@ -1,75 +1,69 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AudioEngine, type ToneModule } from "@/lib/audio/audio-engine";
 import type { StudioSnapshot } from "@/types/audio";
 
-export type UnlockState = "preparing" | "locked" | "unlocking" | "unlocked" | "error";
-
 interface UseAudioEngineResult {
+  /** Null for the moment it takes to load Tone.js. */
   engine: AudioEngine | null;
-  unlockState: UnlockState;
-  unlockError: string | null;
-  /** Call from a click handler. Resumes the AudioContext (autoplay policy) and creates the engine. */
-  unlock: () => void;
+  /** Set only when the audio library itself could not be loaded. */
+  loadError: string | null;
 }
+
+/** Between them these cover mouse, touch (where only the release counts as a gesture) and keyboard. */
+const UNLOCK_EVENTS = ["pointerdown", "pointerup", "click", "keydown"] as const;
 
 /**
  * Owns the AudioEngine lifecycle.
- * - Tone.js is imported lazily on the client (it must never run during SSR).
- * - `unlock()` calls `Tone.start()` synchronously inside the user's click so every browser,
- *   Safari included, treats it as a user-activated resume of the AudioContext.
- * - The engine is disposed on unmount.
+ * - Tone.js is imported lazily on the client (it must never run during SSR), and the engine is
+ *   created straight away so the studio is live on load. Its AudioContext starts suspended.
+ * - Autoplay policy: `Tone.start()` runs synchronously inside the user's first gesture anywhere in the
+ *   window. The listeners are in the capture phase, so the context is resuming before the clicked
+ *   button's own handler runs. They stay attached because a browser may suspend the context again
+ *   (device change, iOS interruption); while it is running they do nothing.
+ * - The engine and listeners are released on unmount.
  */
 export function useAudioEngine(): UseAudioEngineResult {
-  const toneRef = useRef<ToneModule | null>(null);
   const [engine, setEngine] = useState<AudioEngine | null>(null);
-  const [unlockState, setUnlockState] = useState<UnlockState>("preparing");
-  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    let tone: ToneModule | null = null;
+    let created: AudioEngine | null = null;
+
+    const unlock = () => {
+      if (!tone || tone.getContext().state === "running") return;
+      // Not activated yet (e.g. a touch still in progress): the next event tries again.
+      tone.start().catch(() => {});
+    };
+    for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlock, { capture: true });
+
     import("tone")
-      .then((tone) => {
+      .then((mod) => {
         if (cancelled) return;
-        toneRef.current = tone;
-        setUnlockState("locked");
+        tone = mod;
+        created = new AudioEngine(mod);
+        setEngine(created);
+        void created.loadLibrary();
+        // The user already clicked while Tone.js was loading.
+        if (navigator.userActivation?.hasBeenActive) unlock();
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setUnlockError(err instanceof Error ? err.message : "Could not load the audio library");
-        setUnlockState("error");
+        setLoadError(err instanceof Error ? err.message : "Could not load the audio library");
       });
+
     return () => {
       cancelled = true;
+      for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlock, { capture: true });
+      created?.dispose();
+      setEngine(null);
     };
   }, []);
 
-  const unlock = useCallback(() => {
-    const tone = toneRef.current;
-    if (!tone) return;
-    setUnlockState("unlocking");
-    // Must be invoked synchronously within the click handler.
-    tone
-      .start()
-      .then(() => {
-        const next = new AudioEngine(tone);
-        setEngine(next);
-        setUnlockState("unlocked");
-        void next.loadLibrary();
-      })
-      .catch((err: unknown) => {
-        setUnlockError(err instanceof Error ? err.message : "The browser blocked audio playback");
-        setUnlockState("error");
-      });
-  }, []);
-
-  useEffect(() => {
-    if (!engine) return;
-    return () => engine.dispose();
-  }, [engine]);
-
-  return { engine, unlockState, unlockError, unlock };
+  return { engine, loadError };
 }
 
 const noopSubscribe = () => () => {};

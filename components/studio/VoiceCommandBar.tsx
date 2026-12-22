@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useVoiceAssistant, type SpokenCommand, type VoiceMode } from "@/hooks/useVoiceAssistant";
 import { VoiceDiagnostics, type DiagnosticEvent } from "./VoiceDiagnostics";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
@@ -17,10 +17,22 @@ import {
 } from "@/lib/voice/correct-transcript";
 import type { StudioSnapshot } from "@/types/audio";
 import type { VoiceCommandRequest, VoiceCommandResponse, VoiceStudioContext } from "@/types/voice-command";
+import { FIELD, KEY, LABEL } from "./ui";
+
+interface VoiceSlots {
+  /** MIC / ON AIR hardware plate: turns the always-on assistant on and off. */
+  micPlate: ReactNode;
+  /** Live transcript window and the typed command line. */
+  talkback: ReactNode;
+  /** Live audio and speech recognizer readouts. */
+  signalLog: ReactNode;
+}
 
 interface VoiceCommandBarProps {
   engine: AudioEngine;
   snapshot: StudioSnapshot;
+  /** Places the voice modules on the desk. */
+  children: (slots: VoiceSlots) => ReactNode;
 }
 
 interface Status {
@@ -42,30 +54,20 @@ const TEXT_TIMEOUT_MS = 12_000;
 const AUDIO_TIMEOUT_MS = 25_000;
 
 type Indicator = VoiceMode | "typing-thinking";
-const INDICATOR: Record<Indicator, { label: string; dot: string; pill: string }> = {
-  off: { label: "MIC OFF", dot: "bg-zinc-500", pill: "border-zinc-700 text-zinc-400" },
-  standby: {
-    label: "STANDBY (“Say OK SoundTron”)",
-    dot: "bg-emerald-400",
-    pill: "border-emerald-400/40 bg-emerald-400/5 text-emerald-200",
-  },
-  active: {
-    label: "LISTENING...",
-    dot: "animate-ping bg-rose-400",
-    pill: "border-rose-400 bg-rose-500/20 text-rose-100 shadow-[0_0_18px_rgba(251,113,133,0.45)]",
-  },
-  thinking: { label: "THINKING...", dot: "animate-pulse bg-amber-300", pill: "border-amber-300/60 bg-amber-300/10 text-amber-100" },
-  "typing-thinking": {
-    label: "THINKING...",
-    dot: "animate-pulse bg-amber-300",
-    pill: "border-amber-300/60 bg-amber-300/10 text-amber-100",
-  },
+const THINKING_INDICATOR = { sign: "THINKING", glass: "sign-ready", lamp: "lamp-on animate-pulse" };
+const INDICATOR: Record<Indicator, { sign: string; glass: string; lamp: string }> = {
+  off: { sign: "MIC OFF", glass: "", lamp: "" },
+  standby: { sign: "MIC LIVE", glass: "sign-ready", lamp: "lamp-on" },
+  active: { sign: "ON AIR", glass: "sign-lit", lamp: "lamp-on animate-pulse" },
+  thinking: THINKING_INDICATOR,
+  "typing-thinking": THINKING_INDICATOR,
 };
 
+/** Text color in the transcript window. */
 const STATUS_STYLES: Record<Status["tone"], string> = {
-  ok: "border-cyan-500/40 bg-cyan-500/10 text-cyan-100",
-  warn: "border-amber-400/40 bg-amber-400/10 text-amber-100",
-  error: "border-rose-500/40 bg-rose-500/10 text-rose-200",
+  ok: "",
+  warn: "text-[#f2cf95]",
+  error: "text-[#f4b3b3]",
 };
 
 function contextFrom(snapshot: StudioSnapshot): VoiceStudioContext {
@@ -85,8 +87,10 @@ function contextFrom(snapshot: StudioSnapshot): VoiceStudioContext {
  * -> ACTIVE: live captions of the command (wake word stripped), ends after 1.5 s of silence or 8 s
  * -> THINKING: command sent ->
  * back to STANDBY automatically. The text box is a fallback that works in any state.
+ *
+ * Owns the voice state and hands its three modules to `children`, which decides where they sit.
  */
-export function VoiceCommandBar({ engine, snapshot }: VoiceCommandBarProps) {
+export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarProps) {
   const [thinking, setThinking] = useState(false);
   const [text, setText] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
@@ -317,98 +321,122 @@ export function VoiceCommandBar({ engine, snapshot }: VoiceCommandBarProps) {
 
   const indicator = INDICATOR[voice.mode === "off" || voice.mode === "standby" ? (thinking ? "typing-thinking" : voice.mode) : voice.mode];
 
-  return (
-    <section aria-label="Voice commands" className="flex flex-col gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={voiceOn ? voice.disable : voice.enable}
-          disabled={!voice.supported}
-          aria-pressed={voiceOn}
-          title={voice.supported ? undefined : "Voice AI needs Chrome, Edge or Safari"}
-          className={`rounded-lg border px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
-            voiceOn
-              ? "border-zinc-600 text-zinc-300 hover:border-zinc-400"
-              : "border-cyan-500/60 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25"
-          }`}
-        >
-          {voiceOn ? "Disable Voice AI" : "Enable Voice AI"}
-        </button>
+  const micPlate = (
+    <button
+      type="button"
+      onClick={voiceOn ? voice.disable : voice.enable}
+      disabled={!voice.supported}
+      aria-pressed={voiceOn}
+      aria-label={voiceOn ? "Turn Voice AI off" : "Turn Voice AI on"}
+      title={voice.supported ? (voiceOn ? "Turn Voice AI off" : "Turn Voice AI on") : "Voice AI needs Chrome, Edge or Safari"}
+      data-latched={voiceOn}
+      className={`flex min-w-0 flex-col gap-1 p-1.5 text-left ${KEY}`}
+    >
+      <span className="flex w-full items-center justify-between px-0.5">
+        <span className={LABEL}>Voice AI</span>
+        <span aria-hidden className={`lamp ${indicator.lamp}`} />
+      </span>
+      <span role="status" className={`sign w-full px-1 py-1 text-center text-[13px] font-semibold tracking-[0.08em] ${indicator.glass}`}>
+        {indicator.sign}
+      </span>
+    </button>
+  );
 
-        <span
-          role="status"
-          aria-live="polite"
-          className={`flex items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-xs tracking-wide transition ${indicator.pill}`}
-        >
-          <span aria-hidden className="relative flex h-2.5 w-2.5">
-            <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${indicator.dot}`} />
-            <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${indicator.dot.replace(/animate-\S+/, "")}`} />
-          </span>
-          {indicator.label}
-        </span>
-
-        <form onSubmit={onSubmit} className="flex min-w-48 flex-1 gap-2">
-          <input
-            type="text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={500}
-            placeholder="…or type: run Neon Drift with the trap 808 beat, pitch down 2, go to 40 seconds"
-            aria-label="Type a studio command"
-            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={thinking || voice.mode === "active" || text.trim().length === 0}
-            className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-zinc-200 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {thinking ? "Thinking…" : "Send"}
-          </button>
-        </form>
-      </div>
-
-      {voice.mode === "standby" && (
-        <p className="truncate px-1 text-xs text-zinc-500">
-          Mic on, waiting for “OK SoundTron”.
-          {voice.standbyHeard && <span className="ml-2 italic text-zinc-600">hearing: {voice.standbyHeard}</span>}
-        </p>
-      )}
-
-      {voice.mode === "active" && (
-        <div className="flex flex-col gap-1.5 rounded-lg border border-rose-400/50 bg-rose-500/10 px-3 py-2 shadow-[0_0_24px_rgba(251,113,133,0.25)]">
-          <div className="flex items-center justify-between gap-3">
-            <span className="animate-pulse font-mono text-xs font-semibold tracking-widest text-rose-200">
-              LISTENING FOR COMMAND...
-            </span>
-            <button type="button" onClick={voice.cancelCommand} className="text-xs text-rose-200/70 hover:text-rose-100">
-              Cancel
-            </button>
-          </div>
-          <p className="min-h-6 text-base leading-snug">
+  const smallAction = "shrink-0 text-[10px] underline underline-offset-2 opacity-80 hover:opacity-100";
+  const transcript = (() => {
+    if (voice.mode === "active") {
+      return (
+        <>
+          <p className="min-w-0 flex-1">
             {voice.command ? (
               <>
                 <CorrectedText text={liveFix.text} corrections={liveFix.corrections} />
-                <span className="ml-0.5 animate-pulse text-rose-200">▍</span>
-                {liveFix.corrections.length > 0 && (
-                  <span className="mt-0.5 block text-xs text-zinc-400">heard: {voice.command}</span>
-                )}
+                <span className="ml-0.5 animate-pulse">▍</span>
+                {liveFix.corrections.length > 0 && <span className="block text-[10px] opacity-70">heard: {voice.command}</span>}
               </>
             ) : (
-              <span className="text-zinc-400">Go ahead…</span>
+              "Listening. Go ahead…"
             )}
           </p>
-        </div>
-      )}
-
-      {sentText !== null && voice.mode !== "active" && (
-        <p className="px-1 text-sm text-cyan-100">
-          <span className="mr-2 font-mono text-[10px] uppercase tracking-widest text-zinc-500">Sent</span>
+          <button type="button" onClick={voice.cancelCommand} className={smallAction}>
+            Cancel
+          </button>
+        </>
+      );
+    }
+    if (sentText !== null) {
+      return (
+        <p className="min-w-0 flex-1">
+          <span className="opacity-70">Sent: </span>
           {sentText}
         </p>
-      )}
+      );
+    }
+    if (status) {
+      return (
+        <>
+          <div className={`min-w-0 flex-1 ${STATUS_STYLES[status.tone]}`}>
+            <p>{status.text}</p>
+            {status.transcript && <p className="text-[10px] opacity-70">Heard: “{status.transcript}”</p>}
+            {status.corrections && status.corrections.length > 0 && (
+              <p className="text-[10px] opacity-70">Fixed: {status.corrections.map((c) => `${c.from} → ${c.to}`).join(", ")}</p>
+            )}
+          </div>
+          <button type="button" onClick={() => setStatus(null)} className={smallAction}>
+            Clear
+          </button>
+        </>
+      );
+    }
+    if (voice.mode === "standby") {
+      return (
+        <p className="min-w-0 flex-1">
+          Say “OK SoundTron”, then your command.
+          {voice.standbyHeard && <span className="block truncate opacity-70">hearing: {voice.standbyHeard}</span>}
+        </p>
+      );
+    }
+    return <p className="min-w-0 flex-1 opacity-80">Mic is off. Turn on Voice AI, or type a command below.</p>;
+  })();
 
-      <div className="flex flex-wrap items-center gap-3 px-1 text-xs text-zinc-500">
-        {Object.keys(learned).length > 0 && (
+  const talkback = (
+    <div className="flex flex-col gap-2">
+      <div aria-live="polite" className="lcd scroller flex h-[52px] items-start gap-2 px-2.5 py-1.5 text-[11px] leading-[1.35]">
+        {transcript}
+      </div>
+      <form onSubmit={onSubmit} className="flex gap-2">
+        <input
+          type="text"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={500}
+          placeholder="Neon Drift, pitch down 2"
+          aria-label="Type a studio command"
+          className={`h-8 min-w-0 flex-1 px-2.5 text-xs ${FIELD}`}
+        />
+        <button
+          type="submit"
+          disabled={thinking || voice.mode === "active" || text.trim().length === 0}
+          className={`h-7 px-3 text-xs font-medium ${KEY}`}
+        >
+          Send
+        </button>
+      </form>
+    </div>
+  );
+
+  const learnedCount = Object.keys(learned).length;
+  const signalLog = (
+    <VoiceDiagnostics
+      events={debugEvents}
+      voiceMode={voice.mode}
+      studioPlaying={snapshot.isPlaying}
+      lastHeard={lastVoice?.heard ?? null}
+      lastSent={lastVoice?.sent ?? null}
+      lastCorrections={lastVoice?.corrections ?? null}
+      onClear={() => setDebugEvents([])}
+      footer={
+        learnedCount > 0 ? (
           <button
             type="button"
             onClick={() => {
@@ -416,55 +444,28 @@ export function VoiceCommandBar({ engine, snapshot }: VoiceCommandBarProps) {
               learnedRef.current = {};
               setLearned({});
             }}
-            className="hover:text-zinc-300"
+            className="underline underline-offset-2"
             title={Object.entries(learned)
               .map(([from, v]) => `${from} → ${v.to}`)
               .join("\n")}
           >
-            {Object.keys(learned).length} learned word fixes · reset
+            Forget {learnedCount} learned word {learnedCount === 1 ? "fix" : "fixes"}
           </button>
-        )}
-      </div>
-
-      <VoiceDiagnostics
-        events={debugEvents}
-        voiceMode={voice.mode}
-        studioPlaying={snapshot.isPlaying}
-        lastHeard={lastVoice?.heard ?? null}
-        lastSent={lastVoice?.sent ?? null}
-        lastCorrections={lastVoice?.corrections ?? null}
-        onClear={() => setDebugEvents([])}
-      />
-
-      <div aria-live="polite" className="min-h-0">
-        {status && (
-          <div className={`flex items-start justify-between gap-3 rounded-lg border px-3 py-1.5 text-sm ${STATUS_STYLES[status.tone]}`}>
-            <div className="min-w-0">
-              <p>{status.text}</p>
-              {status.transcript && <p className="text-xs opacity-60">Heard: “{status.transcript}”</p>}
-              {status.corrections && status.corrections.length > 0 && (
-                <p className="text-xs opacity-70">
-                  Fixed: {status.corrections.map((c) => `${c.from} → ${c.to}`).join(", ")}
-                </p>
-              )}
-            </div>
-            <button type="button" onClick={() => setStatus(null)} className="shrink-0 text-xs opacity-70 hover:opacity-100">
-              Dismiss
-            </button>
-          </div>
-        )}
-      </div>
-    </section>
+        ) : null
+      }
+    />
   );
+
+  return <>{children({ micPlate, talkback, signalLog })}</>;
 }
 
 /** Renders text with auto-corrected words highlighted. */
 function CorrectedText({ text, corrections }: { text: string; corrections: Correction[] }) {
   const fixed = new Set(corrections.flatMap((c) => c.to.split(" ")));
   return (
-    <span className="text-zinc-100">
+    <span>
       {text.split(" ").map((word, i) => (
-        <span key={i} className={fixed.has(word) ? "rounded bg-cyan-400/15 px-0.5 text-cyan-200" : undefined}>
+        <span key={i} className={fixed.has(word) ? "rounded-sm bg-maroon-light/60 px-0.5" : undefined}>
           {i > 0 ? " " : ""}
           {word}
         </span>

@@ -1,15 +1,26 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useHandGestures, type GestureHandlers } from "@/hooks/useHandGestures";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { clamp, formatTime } from "@/lib/audio/time";
 import type { StudioSnapshot } from "@/types/audio";
 import type { GestureEvent, GestureLabel } from "@/types/gesture";
+import { KEY, LABEL } from "./ui";
+
+interface GestureSlots {
+  /** OPTICS / CAM hardware plate: turns the camera on and off. */
+  cameraPlate: ReactNode;
+  /** Engraved legend of the four gestures. */
+  gestureGuide: ReactNode;
+  cameraError: string | null;
+}
 
 interface GesturePanelProps {
   engine: AudioEngine;
   snapshot: StudioSnapshot;
+  /** Lays out the HUD on top of the camera, placing the camera controls where it wants them. */
+  children: (slots: GestureSlots) => ReactNode;
 }
 
 /**
@@ -29,17 +40,43 @@ const RESIZE_COMMIT_INTERVAL_MS = 60;
 /** Resize resolution: the window length moves in 0.1 s steps. */
 const RESIZE_STEP_SEC = 0.1;
 
-const FLICK_STYLE = "border-fuchsia-400 bg-fuchsia-500/25 text-fuchsia-100 shadow-[0_0_18px_rgba(232,121,249,0.55)]";
-const BADGE_STYLES: Record<GestureLabel, string> = {
-  "NO HAND": "border-zinc-600 bg-zinc-900/80 text-zinc-400",
-  IDLE: "border-cyan-400/60 bg-zinc-950/80 text-cyan-200",
-  "PINCH DRAG": "border-pink-400 bg-pink-500/25 text-pink-100 shadow-[0_0_18px_rgba(244,114,182,0.55)]",
-  "RESIZE WINDOW": "border-amber-300 bg-amber-400/20 text-amber-100 shadow-[0_0_18px_rgba(252,211,77,0.5)]",
-  "FLICK NEXT": FLICK_STYLE,
-  "FLICK PREV": FLICK_STYLE,
-  "PALM HOLD": "border-emerald-300/60 bg-zinc-950/80 text-emerald-200",
-  PALM: "border-emerald-300 bg-emerald-400/20 text-emerald-100 shadow-[0_0_18px_rgba(110,231,183,0.5)]",
-};
+/** Labels that count as an active gesture; NO HAND and IDLE show no pill. */
+const ACTIVE_LABELS: ReadonlySet<GestureLabel> = new Set([
+  "PINCH DRAG",
+  "RESIZE WINDOW",
+  "FLICK NEXT",
+  "FLICK PREV",
+  "PALM HOLD",
+  "PALM",
+]);
+
+/** What the status pill says for each gesture. */
+function pillText(label: GestureLabel, snapshot: StudioSnapshot): string {
+  const { startSec, endSec } = snapshot.region;
+  if ((label === "PINCH DRAG" || label === "RESIZE WINDOW") && !snapshot.track) return "Load a track first";
+  switch (label) {
+    case "PINCH DRAG":
+      return `Moving loop  ${formatTime(startSec)}–${formatTime(endSec)}`;
+    case "RESIZE WINDOW":
+      return `Loop length  ${(endSec - startSec).toFixed(1)} s`;
+    case "FLICK NEXT":
+    case "FLICK PREV":
+      return `${label === "FLICK NEXT" ? "Next" : "Previous"} drums${snapshot.drumLoop ? `  ${snapshot.drumLoop.name}` : ""}`;
+    case "PALM HOLD":
+      return "Hold still";
+    case "PALM":
+      return snapshot.isPlaying ? "Playing" : "Paused";
+    default:
+      return "";
+  }
+}
+
+const GESTURE_GUIDE: ReadonlyArray<[gesture: string, effect: string]> = [
+  ["Pinch, drag", "move loop"],
+  ["Pinch both", "loop length"],
+  ["Flick wrist", "next drums"],
+  ["Open palm", "play, pause"],
+];
 
 interface ResizeSession {
   baseLengthSec: number;
@@ -58,17 +95,19 @@ function quantizeLength(lengthSec: number): number {
 }
 
 /**
- * AR gesture control: a toggle in the page plus a fixed, mirrored picture-in-picture
- * webcam preview (bottom-right) with the hand skeleton and a HUD badge.
+ * AR gesture control: the mirrored webcam and hand skeleton fill the window behind the HUD
+ * (which is passed as `children`), with a small status pill at the top while a gesture is active.
  *
  *  - A) One hand pinching, moved horizontally → drags the grab window.
  *  - B) Quick wrist flick left / right → previous / next tempo-compatible drum loop.
  *  - C) Both hands pinching, spread / squeeze → lengthens / shortens the grab window (4–45 s).
  *  - D) One open palm held still ~400 ms → toggles play / pause (latched until the palm drops).
  */
-export function GesturePanel({ engine, snapshot }: GesturePanelProps) {
+export function GesturePanel({ engine, snapshot, children }: GesturePanelProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  /** Holds the last camera frame while the stage fades out after the camera stops. */
+  const freezeRef = useRef<HTMLCanvasElement | null>(null);
 
   // Pinch-drag accumulator, kept in refs so the per-frame path never re-renders React.
   const pendingSecRef = useRef(0);
@@ -162,114 +201,108 @@ export function GesturePanel({ engine, snapshot }: GesturePanelProps) {
   const { status, error, label, palmProgress, delegate, start, stop } = useHandGestures(videoRef, canvasRef, handlers);
 
   const active = status === "starting" || status === "running";
-  const hasTrack = snapshot.track !== null;
-  const regionLength = snapshot.region.endSec - snapshot.region.startSec;
-  const badgeText =
-    status === "starting"
-      ? "LOADING"
-      : label === "RESIZE WINDOW"
-        ? `RESIZE WINDOW (${regionLength.toFixed(1)}s)`
-        : label === "PALM"
-          ? `PALM — ${snapshot.isPlaying ? "PLAYING" : "PAUSED"}`
-          : label;
+  const running = status === "running";
+
+  const clearFreeze = useCallback(() => {
+    const canvas = freezeRef.current;
+    canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+  }, []);
+
+  // A new camera session must not start underneath the previous session's last frame.
+  useEffect(() => {
+    if (running) clearFreeze();
+  }, [running, clearFreeze]);
+
+  /** Stopping blanks the <video> at once, so keep its last frame for the fade to the backdrop. */
+  const stopWithFade = () => {
+    const video = videoRef.current;
+    const freeze = freezeRef.current;
+    if (running && video && freeze && video.videoWidth > 0) {
+      freeze.width = video.videoWidth;
+      freeze.height = video.videoHeight;
+      freeze.getContext("2d")?.drawImage(video, 0, 0);
+    }
+    stop();
+  };
+
+  const cameraPlate = (
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-label={active ? "Turn the camera off" : "Turn the camera on"}
+      onClick={active ? stopWithFade : start}
+      title={active ? "Turn the camera off" : "Turn the camera on. Video stays on this device."}
+      data-latched={active}
+      className={`flex min-w-0 flex-col gap-1 p-1.5 text-left ${KEY}`}
+    >
+      <span className="flex w-full items-center justify-between px-0.5">
+        <span className={LABEL}>Optics</span>
+        <span aria-hidden className={`lamp ${running ? "lamp-on" : status === "starting" ? "lamp-on animate-pulse" : ""}`} />
+      </span>
+      <span
+        className={`sign w-full px-1 py-1 text-center text-[13px] font-semibold tracking-[0.08em] ${
+          running ? "sign-lit" : status === "starting" ? "sign-ready" : ""
+        }`}
+      >
+        {running ? "CAM LIVE" : status === "starting" ? "WARMING UP" : "CAM OFF"}
+      </span>
+    </button>
+  );
+
+  const gestureGuide = (
+    <section aria-label="Hand signals" className="faceplate faceplate-metal shrink-0 px-3 py-2 short:py-1.5">
+      <div className="flex items-baseline justify-between short:hidden">
+        <h2 className="font-serif text-lg leading-none">Hand signals</h2>
+        {delegate && <span className="text-[9px] text-ink-soft">{delegate === "GPU" ? "WebGL" : "CPU"} tracking</span>}
+      </div>
+      <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] leading-tight short:mt-0 short:*:first:border-t-0 short:*:nth-2:border-t-0">
+        {GESTURE_GUIDE.map(([gesture, effect]) => (
+          <div key={gesture} className="border-t border-ink/25 pt-1">
+            <dt className="font-semibold">{gesture}</dt>
+            <dd className="text-ink-soft">{effect}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 
   return (
     <>
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-        <div className="min-w-0">
-          <h2 className="text-xs font-semibold uppercase tracking-widest text-zinc-500">AR gestures</h2>
-          <p className="mt-1 text-xs text-zinc-500">
-            {status === "error" && error ? (
-              <span className="text-rose-300">{error}</span>
-            ) : status === "running" ? (
-              <>
-                <span className="text-pink-300">Pinch + drag</span> moves the grab window ·{" "}
-                <span className="text-amber-200">pinch with both hands</span> and spread / squeeze to resize it ·{" "}
-                <span className="text-fuchsia-300">flick your wrist</span> left / right to change the drum loop ·{" "}
-                <span className="text-emerald-200">hold up an open palm</span> to play / pause
-              </>
-            ) : status === "starting" ? (
-              "Starting camera and loading the hand model…"
-            ) : (
-              "Control the studio with your hand. Video stays on this device."
-            )}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={active ? stop : start}
-          aria-pressed={active}
-          className={`h-10 shrink-0 rounded-full px-5 text-sm font-semibold transition ${
-            active
-              ? "border border-pink-400/60 text-pink-200 hover:bg-pink-500/10"
-              : "bg-pink-400 text-zinc-950 hover:bg-pink-300"
-          }`}
-        >
-          {active ? "Stop camera" : status === "error" ? "Retry camera" : "Enable AR camera"}
-        </button>
-      </section>
-
-      {/* Picture-in-picture preview. Always mounted (the hook needs the elements); hidden when off. */}
+      {/* Camera stage. Always mounted (the hook needs the elements); fades over the analog backdrop. */}
       <div
-        className={`fixed bottom-4 right-4 z-40 w-64 overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 shadow-2xl shadow-black/60 sm:w-80 ${
-          active ? "" : "hidden"
-        }`}
-        aria-hidden={!active}
+        aria-hidden
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget && !running) clearFreeze();
+        }}
+        className={`pointer-events-none absolute inset-0 z-0 transition-opacity duration-700 ease-out ${running ? "opacity-100" : "opacity-0"}`}
       >
-        <div className="relative aspect-[4/3] w-full">
-          {/* Video + canvas share one mirror transform so landmarks line up with the image. */}
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            className="absolute inset-0 h-full w-full -scale-x-100 object-cover opacity-80"
-          />
-          <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 object-cover" />
+        {/* Every layer shares one mirror transform and object-fit, so landmarks line up with the image. */}
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          className="absolute inset-0 h-full w-full -scale-x-100 object-cover saturate-[.9] sepia-[.14]"
+        />
+        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full -scale-x-100 object-cover" />
+        <canvas ref={freezeRef} className="absolute inset-0 h-full w-full -scale-x-100 object-cover saturate-[.9] sepia-[.14]" />
+      </div>
 
-          <div className="pointer-events-none absolute left-2 top-2 flex flex-col items-start gap-1">
-            <span
-              role="status"
-              aria-live="polite"
-              className={`rounded-md border px-2.5 py-1 font-mono text-sm font-bold tracking-[0.2em] transition-colors ${BADGE_STYLES[label]}`}
-            >
-              {badgeText}
-            </span>
+      {children({ cameraPlate, gestureGuide, cameraError: status === "error" ? error : null })}
+
+      <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-0 top-4 z-20 flex justify-center">
+        {running && ACTIVE_LABELS.has(label) && (
+          <span className="lcd relative flex animate-pill-in items-center gap-2.5 overflow-hidden whitespace-pre px-3 py-1.5 text-xs">
+            <span aria-hidden className="lamp lamp-on" />
+            {pillText(label, snapshot)}
             {label === "PALM HOLD" && (
-              <span className="h-1 w-24 overflow-hidden rounded-full bg-zinc-800" aria-hidden>
-                <span
-                  className="block h-full rounded-full bg-emerald-300 transition-[width] duration-75"
-                  style={{ width: `${Math.round(palmProgress * 100)}%` }}
-                />
-              </span>
+              <span
+                aria-hidden
+                className="absolute bottom-0 left-0 h-[3px] bg-maroon-light transition-[width] duration-75"
+                style={{ width: `${Math.round(palmProgress * 100)}%` }}
+              />
             )}
-            {(label === "PINCH DRAG" || label === "RESIZE WINDOW") && hasTrack && (
-              <span className="rounded bg-zinc-950/80 px-1.5 py-0.5 font-mono text-[11px] text-pink-200">
-                GRAB {formatTime(snapshot.region.startSec)}–{formatTime(snapshot.region.endSec)}
-              </span>
-            )}
-            {(label === "FLICK NEXT" || label === "FLICK PREV") && snapshot.drumLoop && (
-              <span className="rounded bg-zinc-950/80 px-1.5 py-0.5 font-mono text-[11px] text-fuchsia-200">
-                {snapshot.drumLoop.name}
-              </span>
-            )}
-          </div>
-
-          {status === "starting" && (
-            <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/70 text-xs text-zinc-300">
-              Loading hand model…
-            </div>
-          )}
-          {status === "running" && !hasTrack && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-zinc-950/80 px-2 py-1 text-center text-[11px] text-zinc-400">
-              Load a track to pinch-drag its grab window
-            </div>
-          )}
-          {delegate && (
-            <span className="pointer-events-none absolute bottom-1 right-1.5 font-mono text-[9px] text-zinc-500">
-              {delegate === "GPU" ? "WebGL" : "CPU"}
-            </span>
-          )}
-        </div>
+          </span>
+        )}
       </div>
     </>
   );
