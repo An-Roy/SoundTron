@@ -8,6 +8,7 @@ import { GesturePanel } from "./GesturePanel";
 import { PitchControl } from "./PitchControl";
 import { TrackLibrary } from "./TrackLibrary";
 import { TransportControls } from "./TransportControls";
+import { VoiceCommandBar } from "./VoiceCommandBar";
 import { Waveform } from "./Waveform";
 
 /** Top-level client component for the studio. Phase 2 (AR) and Phase 3 (voice) panels mount here. */
@@ -64,6 +65,7 @@ export function StudioShell() {
           <TrackLibrary engine={engine} snapshot={snapshot} />
         </aside>
         <main className="flex min-w-0 flex-col gap-4">
+          <VoiceCommandBar engine={engine} snapshot={snapshot} />
           <Waveform engine={engine} snapshot={snapshot} />
           <TransportControls engine={engine} snapshot={snapshot} />
           <div className="grid gap-4 md:grid-cols-2">
