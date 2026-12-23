@@ -1,112 +1,205 @@
 # SoundTron · Mark 2
 
-A 100% client-side AR + Voice AI music sampling studio (Next.js App Router, TypeScript, Tailwind, Tone.js, wavesurfer.js).
+A browser-based music sampling studio you can play with your hands and your voice. Grab samples from any track, layer
+drums, and arrange a full production on a timeline, all by mouse, by camera gesture, or by saying "OK Sound".
 
-## Phase 1: Audio engine (this build)
+Audio and hand tracking run entirely in the browser. The only server code is one Next.js API route, which passes voice and
+typed commands to Gemini. Built with Next.js (App Router), TypeScript, Tailwind CSS, Tone.js, wavesurfer.js, MediaPipe and
+`@google/genai`.
+
+## Status
+
+**Mark 1: complete**
+
+- Audio engine: library and uploaded tracks, grab window, seeking, pitch, tempo-matched drums
+- AR hand gestures
+- Voice AI: spoken or typed commands turned into studio changes
+- Control-room interface
+
+**Mark 2: complete**
+
+- **2A:** cleaner interface, the "OK Sound" wake word, a session name you can edit on the record label
+- **2B:** Master Track with a timeline, transitions, and drums as their own layers
+- **2C:** pointing and closed-fist gestures, and gestures that follow the open deck
+- **2D:** hands-free arranging by voice, more transitions, and Track Crate / Master Track views
+
+## Getting started
+
+You need Node.js 20.9 or newer.
 
 ```bash
-npm install wavesurfer.js tone @google/genai
+npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The studio is live straight away; your first click, tap or key press silently unlocks audio. Then:
+Open http://localhost:3000. Your first click, tap or key press unlocks audio.
 
-- Pick a record from the **Track crate** (left rack), or drop `.mp3` / `.wav` files anywhere in the window. They stay in the
-  crate until you reload the page (decoded locally, never uploaded).
-- Drag the maroon grab window on the waveform; drag its edges to resize (2–45 s, default 0:15–0:30).
-- On the deck, type a timestamp such as `1:55` and press **Cue**. Inside the window the playhead jumps; outside it the window moves there.
-- **Pitch** (right rack): turn the dial to shift the track in semitones (−12…+12, tempo unchanged).
-- **Drum pads** (right rack): layer a drum loop. It is tempo-matched to the track BPM and restarts on every grab-loop downbeat.
-  Keep **Snap bars** on so the window is a whole number of bars and the drums stay in phase.
+Voice and typed commands need a Gemini API key. Put it in `.env.local`, which git ignores, and restart the server. Everything
+else works without it.
 
-### Adding your own library audio
+```
+GEMINI_API_KEY=your-key
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | none | Required for voice and typed commands |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Main model |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.6-flash` | Asked at the same time; the first good answer wins |
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Development server |
+| `npm run build` | Production build |
+| `npm run start` | Serves the production build |
+| `npm run lint` | ESLint |
+| `npm run generate:audio` | Regenerates the royalty-free demo tracks and drum loops |
+
+On Vercel, set `GEMINI_API_KEY` in the project's environment variables.
+
+## Source deck
+
+- **Track crate** (left): pick a record, or drop `.mp3` / `.wav` files (up to 100 MB each) anywhere in the window. Files are
+  decoded in the browser, never uploaded, and stay in the crate until you reload.
+- **Grab window:** drag the maroon window on the waveform, or its edges to resize it (2–45 s, default 0:15–0:30).
+- **Cue:** type a timestamp such as `1:55`. Inside the window the playhead jumps; outside it the window moves there.
+- **Pitch** (right): −12 to +12 semitones, with the tempo unchanged.
+- **Drum pads** (right): press a pad to play its loop live, matched to the track's tempo. There are 13 loops. Keep **Snap bars**
+  on so the window is a whole number of bars and the drums stay in phase.
+- **Space bar** plays or pauses whichever deck is open.
+
+## Master Track
+
+**Grab to Master** adds the grab window, at its current pitch, to the end of the Master Track as a new layer.
+
+Open the Master Track with **Open** in its rack or the **Master** key on the deck. Its rack expands, the crate shrinks, and the
+timeline takes the waveform's place. **Close** or **Source** brings the Track Crate back. If one deck is playing when you
+switch, the other takes over; with **Keep on** lit, the Master Track plays on while you browse, load and preview tracks.
+
+### Timeline
+
+- Each layer has its own lane and a number, which is also what voice commands call it.
+- Drag a layer to move it. Drag its right edge to trim it, or past its end to repeat it. Drums can be dragged by either edge.
+- Layers stick to each other's edges, and to beats while **Snap beats** is on.
+- Drag the pin or click the ruler to choose where playback starts.
+- With a layer focused: left / right arrows move it, Shift + arrows resize it, up / down change the active layer, Delete removes it.
+- **Loop** repeats the arrangement. With it off, the pin returns to the start and stops.
+
+### Drums on the Master Track
+
+- The **+** on a drum pad puts that beat on the timeline. The first one runs to the end of the song. Another fills the rest if
+  the drums stop short, or takes over from the pin with a one-bar Crossfade.
+- Drums are stretched to the Master tempo, which comes from the oldest sample with a known BPM. Samples are not stretched.
+
+### Transitions
+
+Clicking a pad selects that transition and applies it to the active layer. The arrows only change the selection. A small lamp marks
+the transition the active layer uses now. Transitions last ½, 1, 2 or 4 bars.
+
+| Transition | What you hear |
+| --- | --- |
+| Cut | No transition |
+| Crossfade | Even volume fade between the two layers |
+| Filter | The old layer muffles away while the new one opens up |
+| Bass swap | Both play together and the low end changes hands halfway |
+| Echo out | The old layer drops out into echoes |
+| Breath | Fades to silence, then the new layer rises |
+| Riser | Filtered noise builds up and lands on the new layer |
+| Tape stop | The old layer slows to a halt, then the new one hits |
+| Filter sweep | A high-pass sweeps the old layer away while the new one opens through a low-pass |
+
+Everything is made in the browser with Tone.js, with no extra audio files. Cut, Riser and Tape stop leave the layers edge to edge.
+The others need both layers sounding: touching samples slide together to overlap, and for drums the earlier loop plays on longer.
+A layer that carries on underneath the new one is not faded or stopped.
+
+### Good to know
+
+- The arrangement lasts until you reload the page. There is no undo, saving or export yet.
+
+## Voice AI
+
+Press the **VOICE AI** plate and allow the microphone. Say **"OK Sound"**, then your command. The plate reads `MIC LIVE` while it
+waits and `ON AIR` while it listens; a command ends after 1.5 seconds of silence. Needs Chrome, Edge or Safari. You can also type
+commands in the box below the plate in any browser.
+
+| Say | Result |
+| --- | --- |
+| "Pull up Neon Drift at 30 seconds, pitch it down 2 semitones, and pair it with a punchy kick" | Loads, cues, pitches and adds drums |
+| "Pitch it up one more" | Changes only the pitch |
+| "Next drum pad" / "Switch to Midnight Trap" | Changes the drum pad |
+| "Add this drum to the master track at 15 seconds" | Places the selected drum at 0:15 |
+| "Cycle transition" / "Select the riser" | Changes the selected transition |
+| "Add a tape stop between snippet 1 and snippet 2" | Puts a transition between two layers |
+| "Open the master track" / "Close the master track" | Switches views |
+| "Play" / "Stop" | Controls playback |
+
+- A command changes only what it mentions.
+- A drum added without a length cuts short any drum layer already playing at that moment. With a length ("for 8 seconds"), it
+  plays on top instead.
+- "This drum" and "a transition" mean the ones selected on the pads.
+- Response time depends on Gemini. Expect about a second at best, and several when the service is busy.
+
+**How it works:** the browser's speech recognition listens for the wake word. The recorded command then goes to
+`/api/voice-command` with the selected pads and the list of Master Track layers. Gemini answers in a strict JSON schema, the
+route checks every id and number, and `applyStudioAction` makes the changes. The `StudioAction` type is in
+`types/studio-action.ts`; every field is optional.
+
+## Hand gestures
+
+Press the **OPTICS** plate. The mirrored camera feed fills the window, and a small pill at the top names the active gesture.
+Gestures act on whichever deck is open.
+
+| Gesture | Source deck | Master deck |
+| --- | --- | --- |
+| Pinch thumb + index, move left / right | Moves the grab window | Moves the active layer |
+| Point left / right with only the index finger | Previous / next drum loop | Previous / next layer |
+| Pinch with both hands, spread or squeeze | Resizes the grab window (4–45 s) | Resizes the active layer (0.5–180 s) |
+| Hold an open palm still for 0.4 s | Play / pause | Play / pause |
+| Hold a closed fist still for 0.5 s, palm side to the camera | Grabs the sample to the Master Track | Deletes the active layer (no undo) |
+
+- Holding a point takes another step every 0.7 s. Pointing up or down does nothing.
+- Open your hand between fists, and lower your palm between play / pause.
+- Resizing the grab window by hand turns **Snap bars** off.
+- Master deck changes preview on the timeline and apply when you let go.
+
+## Privacy
+
+- Camera video never leaves the browser. The hand-tracking model itself is downloaded from MediaPipe's CDN.
+- Audio files you add are never uploaded.
+- With Voice AI on, the browser's speech recognition may send microphone audio to its vendor's service to hear the wake word.
+- Commands (the recording or the typed text) go to Gemini with the selected pads and the titles and times of your Master Track
+  layers. The title of an uploaded track is its file name.
+
+## Adding your own library audio
 
 1. Put files in `public/audio/tracks/` or `public/audio/drums/`.
 2. Add an entry to `public/audio/library.json` (see `types/audio.ts` for the schema). Drum loop tags must be in `DRUM_TAGS`.
 3. Only add audio you have the rights to use.
 
-`npm run generate:audio` regenerates the royalty-free demo tracks and drum loops.
+Voice commands learn new tracks and drums from `library.json` the next time the app is built or the dev server reloads.
 
-## Phase 2: AR gesture engine
+## Developer notes
 
-Press the **OPTICS** plate (bottom left). The mirrored feed fills the window with the 21 landmarks of up to two hands,
-and a small pill at the top center names a gesture while it is active. Video never leaves the browser.
+- **Two clocks:** Tone's Transport drives the source deck, which restarts it whenever the grab window moves. The Master Track
+  keeps its own timeline on the same AudioContext, so it can play on undisturbed (`lib/audio/master-track.ts`).
+- **One view state:** the open rack, the bottom deck and the gestures all follow the engine's `deckMode`.
+- **Cleanup:** turning the camera or mic off, or leaving the page, stops its tracks and releases the audio nodes and hand tracker.
+- **Tuning:** gesture timings are in `lib/gesture/gesture-recognizer.ts`, hand shapes in `lib/gesture/hand-pose.ts`,
+  transitions in `lib/audio/transitions.ts`, and the voice prompt in `lib/voice/voice-prompt.ts`.
+- **Look:** colors and hardware materials are in `app/globals.css`, shared class strings in `components/studio/ui.ts`.
 
-- **A · Pinch drag:** pinch thumb + index on one hand, then move it left / right to move the grab window.
-- **B · Index point:** put out only your index finger and point. Left / right picks the previous / next tempo-compatible
-  drum loop. Pointing up, down or diagonally does nothing.
-  Holding the point takes another step every 700 ms.
-- **C · Two-hand resize:** pinch with both hands, then spread them apart to lengthen the grab window or bring them
-  together to shorten it (4–45 s in 0.1 s steps, around its centre; this turns *Snap bars* off). Pauses the drag.
-- **D · Open palm:** hold one open palm (all five fingers spread) still toward the camera for ~400 ms to toggle
-  play / pause. It latches: lower the palm (and wait 1.2 s) before it can toggle again. Ignored during A, C and E.
-- **E · Closed fist:** hold a fist still, palm side to the camera, for ~500 ms to grab the current window and pitch onto the
-  Master Track. One fist grabs once: open your hand before the next grab. Opening it straight into a palm does not play / pause.
-
-On the **Master deck** the same gestures work on the active layer instead of the source deck. The change shows on the timeline
-as you move and is applied when you let go.
-
-- **Point** left / right picks the previous / next layer (it wraps around).
-- **Pinch drag** moves the layer along the timeline. It sticks to other layers' edges, and to beats while **Snap beats** is on.
-- **Two-hand resize** makes the layer longer or shorter from its right edge (0.5–180 s). Past its own length it repeats.
-- **Closed fist** deletes the active layer, and the next one becomes active. There is no undo.
-- **Open palm** plays / pauses the Master Track.
-
-If two poses compete, the order is C, A, E, D, B. B, D and E need a single hand in view.
-
-Hand tracking uses `@mediapipe/tasks-vision` Hand Landmarker (`numHands: 2`) on the WebGL delegate (CPU fallback). The browser
-Tasks API's streaming mode is `runningMode: "VIDEO"` + `detectForVideo()` per animation frame (it has no separate `LIVE_STREAM`
-mode). The Wasm runtime and model load from MediaPipe's CDN on first use. Stopping the camera or leaving the page cancels the
-frame loop, stops every webcam track and closes the landmarker. Gesture timings live in
-`lib/gesture/gesture-recognizer.ts`, hand shapes in `lib/gesture/hand-pose.ts`.
-
-## Mark 2B: Master Track
-
-Arrange samples from different tracks into one master track.
-
-- **Grab to Master** (deck) puts the grab window, at the current pitch, at the end of the Master Track as a new snippet. In
-  code, call `grabCurrentSampleToMaster()` from `useAudioEngine()`.
-- **Source / Master** (deck) choose what the bottom panel shows, and which deck the space bar and open palm control.
-- **Timeline** (Master deck): one lane per snippet. Drag a snippet to choose when it plays; drag its right edge to trim it,
-  or past its end to repeat it. Drag the pin or click the ruler to choose where playback starts. Snippets stick to each
-  other's edges, and to beats while **Snap beats** is on. Arrow keys nudge the focused snippet; Shift + arrows resize it.
-- **Loop** repeats the arrangement; with it off, the pin returns to the start and stops.
-- **Transitions** (right rack) set how the selected snippet takes over from the one before it: Cut, Smooth, Filter,
-  Bass swap, Echo out or Breath, over ½ to 4 bars. If the two touch, the snippet and everything after it slide earlier so
-  they overlap by that length. Snippets that carry on underneath are not faded. Presets live in `lib/audio/transitions.ts`.
-- The **Master track** rack (left) has mute, volume and remove for each snippet. **Keep on** leaves the Master Track
-  playing while you browse, load and preview tracks.
-- **Drums as snippets:** the **+** on a drum pad puts that beat on the timeline in its own lane, behind the samples. The
-  first beat runs to the end of the song. Another one fills the rest if the drums stop short, or takes over from the pin if
-  they do not, with a one-bar Smooth transition. Drag either edge to resize it. (Hitting the pad itself still plays the
-  beat live over whichever deck is playing.)
-- Drums are stretched to the Master tempo, which comes from the oldest sample with a known BPM. Samples are not stretched.
-- The arrangement lasts until the page is reloaded.
-
-## Phase 4: Control-room interface
-
-- The camera fills the window. When it is off, the last frame fades into `AnalogBackdrop`, a turntable that turns while
-  music plays. Click the name on the record label to name the session.
-- Every module is always on screen, with no dropdowns or toggle switches: crate on the left,
-  drum pads and pitch on the right, the deck along the bottom. The center stays clear for hands. The crate and pads
-  scroll inside fixed bounds. Below 1024 px wide, the modules scroll under an open camera view.
-- The **VOICE AI** plate reads `MIC LIVE` while it waits for "OK Sound" and `ON AIR` while it hears a command.
-- Colors, grain and hardware materials (faceplate, keycap, pad, lamp, lcd, sign, fader) are in `app/globals.css`; shared
-  class strings are in `components/studio/ui.ts`.
-
-## Layout
+## Project layout
 
 ```
-app/                      Next.js routes (page renders <StudioShell/>)
-components/studio/        Studio UI (client components)
-hooks/useAudioEngine.ts   Engine lifecycle + silent AudioContext unlock + useSyncExternalStore binding
-hooks/useHandGestures.ts  Webcam + Hand Landmarker frame loop + landmark drawing (Phase 2)
-hooks/useFileDrop.ts      Window-wide audio file drop
-hooks/useTrackCrate.ts    This session's uploaded files
-lib/audio/                AudioEngine and MasterTrack (Tone.js), library loader/validator, peaks, time utils
-lib/gesture/              Gesture recognizer (pinch, resize, fist, palm, point), hand poses, One Euro filter, landmarker loader
-lib/studio/               applyStudioAction (used by the Phase 3 voice agent)
-types/                    Shared TypeScript interfaces (audio.ts, studio-action.ts)
-public/audio/             library.json + demo audio
+app/                      Page, layout, styles
+app/api/voice-command/    Gemini voice agent route
+components/studio/        Studio interface
+hooks/                    Audio engine, hand gestures, voice assistant, file drop, track crate
+lib/audio/                AudioEngine, MasterTrack, transitions, timeline rules, library loader
+lib/gesture/              Gesture recognizer, hand poses, smoothing filter, model loader
+lib/studio/               applyStudioAction: turns a command into studio changes
+lib/voice/                Wake word, command recorder, transcript fixes, Gemini prompt and schema
+types/                    Shared TypeScript interfaces
+public/audio/             library.json, demo tracks and drum loops
 scripts/                  Demo audio generator
 ```
