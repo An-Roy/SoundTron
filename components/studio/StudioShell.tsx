@@ -5,7 +5,7 @@ import { useAudioEngine, useStudioSnapshot } from "@/hooks/useAudioEngine";
 import { useFileDrop } from "@/hooks/useFileDrop";
 import { useTrackCrate } from "@/hooks/useTrackCrate";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
-import type { DeckMode, MasterLayer, StudioSnapshot } from "@/types/audio";
+import type { DeckMode, MasterLayer, StudioSnapshot, StudioView } from "@/types/audio";
 import { AnalogBackdrop } from "./AnalogBackdrop";
 import { DrumLoopSelector } from "./DrumLoopSelector";
 import { GesturePanel } from "./GesturePanel";
@@ -74,6 +74,8 @@ function Studio({ engine, snapshot, onGrab, onCameraRunningChange }: StudioProps
   }, [engine]);
 
   const onMaster = snapshot.deckMode === "master";
+  // Derived, not stored: the open rack, the bottom deck and the hand gestures can never disagree.
+  const activeView: StudioView = onMaster ? "master" : "crate";
   const crate = useTrackCrate(engine, snapshot.track);
   const dragging = useFileDrop(crate.addFiles);
 
@@ -85,8 +87,8 @@ function Studio({ engine, snapshot, onGrab, onCameraRunningChange }: StudioProps
             <>
               <div className="absolute inset-x-0 bottom-0 top-[38dvh] z-10 flex animate-hud-in flex-col gap-2.5 overflow-y-auto p-2.5 lg:pointer-events-none lg:inset-0 lg:grid lg:grid-cols-[248px_minmax(0,1fr)_264px] lg:grid-rows-[minmax(0,1fr)_auto] lg:overflow-hidden lg:p-3 lg:*:pointer-events-auto">
                 <aside aria-label="Left rack" className="order-3 flex min-h-0 shrink-0 flex-col gap-2.5 lg:order-none lg:col-start-1 lg:row-start-1">
-                  <TrackLibrary engine={engine} snapshot={snapshot} crate={crate} />
-                  <MasterTrackRack engine={engine} snapshot={snapshot} />
+                  <TrackLibrary engine={engine} snapshot={snapshot} crate={crate} expanded={activeView === "crate"} />
+                  <MasterTrackRack engine={engine} snapshot={snapshot} expanded={activeView === "master"} />
                 </aside>
 
                 <aside aria-label="Right rack" className="order-2 flex min-h-0 shrink-0 flex-col gap-2.5 lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:none] lg:order-none lg:col-start-3 lg:row-start-1">

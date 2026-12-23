@@ -1,5 +1,5 @@
 import type * as ToneNS from "tone";
-import type { DrumLoop, MasterLayer, MasterTrackState, SnippetTransition } from "@/types/audio";
+import type { DrumLoop, MasterLayer, MasterTrackState, TransitionId } from "@/types/audio";
 import { computeDrumRate } from "./library";
 import { computePeaks } from "./peaks";
 import { clamp } from "./time";
@@ -8,11 +8,16 @@ import {
   layerEnd,
   planAt,
   planLayers,
+  planRisers,
+  predecessorOf,
+  relinkTransitions,
   TRANSITION_MAX_SEC,
   TRANSITION_MIN_SEC,
   withTransition,
+  type Arrangement,
   type LayerPlan,
   type PlanPoint,
+  type RiserPlan,
 } from "./transitions";
 
 type ToneModule = typeof ToneNS;
@@ -53,9 +58,19 @@ const THIN_HZ = 280;
 const ECHO_FEEDBACK = 0.45;
 const PEAK_POINTS = 240;
 
+/** The riser's band of noise climbs between these, getting louder as it goes. */
+const RISER_LOW_HZ = 250;
+const RISER_HIGH_HZ = 9000;
+const RISER_Q = 1.4;
+const RISER_GAIN = 0.4;
+/** Straight segments that make up the riser's swell. */
+const RISER_STEPS = 16;
+/** How fast the riser gets out of the way of the downbeat. */
+const RISER_FADE_SEC = 0.02;
+
 /** What the engine hands over when a sample is grabbed. The Master Track decides where it goes. */
 export interface MasterLayerSource {
-  sample: Omit<MasterLayer, "kind" | "timelineStartSec" | "clipSec" | "transition">;
+  sample: Omit<MasterLayer, "kind" | "masterOffsetSec" | "clipSec">;
   /** The whole decoded track. Only the grabbed slice is copied; the track itself is not retained. */
   buffer: AudioBuffer;
   bpm: number | null;
@@ -68,11 +83,14 @@ export interface MasterDrumSource {
   volumeDb: number;
 }
 
-/** One run of a snippet from start to end. Every run has its own player, so runs never interfere. */
+/** One run of a layer or riser from start to end. Every run has its own source, so runs never interfere. */
 interface Pass {
-  player: ToneNS.Player;
   startTime: number;
   endTime: number;
+  /** Pitch-shifted sources run this much ahead of what is heard. */
+  readonly latencySec: number;
+  stop: (time: number) => void;
+  dispose: () => void;
 }
 
 interface LayerVoice {
@@ -119,6 +137,8 @@ export interface MasterCue {
  *   player ─▶ (pitchShift) ─▶ lowpass ─▶ highpass ─▶ level ─┬─▶ envelope ──────────┐
  *                                                           └─▶ echoSend ─▶ echo ──┴─▶ bus ─▶ output
  *
+ * Risers are noise ─▶ bandpass ─▶ swell ─▶ bus, built afresh for every run.
+ *
  * Timing: Tone's Transport belongs to the source deck, which restarts it whenever the grab window
  * moves. The Master Track keeps its own timeline on the same AudioContext clock: arrangement second 0
  * sits at `origin`, and players and automation are scheduled against it up front.
@@ -135,9 +155,14 @@ export class MasterTrack {
   /** Removed layers finishing their fade-out, with the timer that disposes them. */
   private readonly retiring = new Map<LayerVoice, ReturnType<typeof setTimeout>>();
   private plans = new Map<string, LayerPlan>();
+  /** Keyed by transition id, like the runs below. */
+  private riserPlans = new Map<string, RiserPlan>();
+  private readonly riserPasses = new Map<string, Set<Pass>>();
+  private transitionCounter = 0;
 
   private state: MasterTrackState = {
     layers: [],
+    masterTransitions: [],
     selectedLayerId: null,
     isPlaying: false,
     keepPlaying: false,
@@ -201,18 +226,17 @@ export class MasterTrack {
     const layer: MasterLayer = {
       ...sample,
       kind: "sample",
-      timelineStartSec: end,
+      masterOffsetSec: end,
       clipSec: audio.duration,
-      transition: { preset: "cut", durationSec: 240 / (this.state.bpm ?? bpm ?? 120) },
     };
     // Drums that ran to the end of the song keep doing so.
     const drums = this.state.layers
       .filter((l) => l.kind === "drums")
       .map((l) =>
-        samples.length > 0 && Math.abs(layerEnd(l) - end) < ALIGN_SEC ? { ...l, clipSec: layerEnd(layer) - l.timelineStartSec } : l,
+        samples.length > 0 && Math.abs(layerEnd(l) - end) < ALIGN_SEC ? { ...l, clipSec: layerEnd(layer) - l.masterOffsetSec } : l,
       );
     this.createVoice(layer, audio, bpm);
-    this.arrange([...samples, layer, ...drums], { grabCount: this.state.grabCount + 1, selectedLayerId: layer.id });
+    this.arrange({ layers: [...samples, layer, ...drums] }, { grabCount: this.state.grabCount + 1, selectedLayerId: layer.id });
     return layer;
   }
 
@@ -222,7 +246,7 @@ export class MasterTrack {
    *  - If the drums stop short of the end, the new loop fills the rest.
    *  - If they already reach it, the new loop takes over from the pin (rounded to a bar), or follows on
    *    after them when the pin is at the start.
-   * Where one loop hands over to another it gets a one-bar smooth transition to begin with.
+   * Where one loop hands over to another it gets a one-bar crossfade to begin with.
    */
   addDrums({ id, loop, buffer, volumeDb }: MasterDrumSource): MasterLayer {
     const { layers } = this.state;
@@ -237,32 +261,61 @@ export class MasterTrack {
 
     let start = drumsEnd;
     let end = Math.max(songEnd, drumsEnd);
-    if (last && drumsEnd >= songEnd - ALIGN_SEC && pin >= last.timelineStartSec + CLIP_MIN_SEC && pin <= drumsEnd - CLIP_MIN_SEC) {
+    if (last && drumsEnd >= songEnd - ALIGN_SEC && pin >= last.masterOffsetSec + CLIP_MIN_SEC && pin <= drumsEnd - CLIP_MIN_SEC) {
       start = pin;
-      drums = patched(drums, last.id, { clipSec: pin - last.timelineStartSec });
+      drums = patched(drums, last.id, { clipSec: pin - last.masterOffsetSec });
     } else if (end - start < CLIP_MIN_SEC) {
       end = start + DEFAULT_DRUM_BARS * barSec;
     }
 
-    const layer: MasterLayer = {
-      id,
-      kind: "drums",
-      trackId: loop.id,
-      trackTitle: loop.name,
-      sourceUrl: loop.src,
-      startTimeSec: 0,
-      durationSec: buffer.duration / computeDrumRate(bpm, loop.bpm),
-      pitchSemitones: 0,
-      volumeDb: clamp(volumeDb, LAYER_VOLUME_MIN, LAYER_VOLUME_MAX),
-      muted: false,
-      timelineStartSec: start,
-      clipSec: end - start,
-      transition: { preset: "cut", durationSec: barSec },
-    };
+    const layer = drumLayer({ id, loop, buffer, volumeDb }, bpm, start, end - start);
     this.createVoice(layer, buffer, loop.bpm);
-    const next = withTransition([...samples, ...drums, layer], id, { preset: last ? "smooth" : "cut", durationSec: barSec });
+    const next = withTransition(
+      { layers: [...samples, ...drums, layer], masterTransitions: this.state.masterTransitions },
+      {
+        id: this.nextTransitionId(),
+        type: last ? "crossfade" : "cut",
+        fromLayerId: last?.id ?? null,
+        toLayerId: id,
+        durationSec: barSec,
+      },
+    );
     this.arrange(next, { grabCount: this.state.grabCount + 1, selectedLayerId: id });
     return layer;
+  }
+
+  /**
+   * Adds a drum loop at an exact moment.
+   *  - With a length, it is laid over whatever is there.
+   *  - Without one, it takes over from the drums playing at that moment (they are cut short) and runs to
+   *    the next drum layer, else to the end of the song, else for eight bars.
+   */
+  addDrumsAt(source: MasterDrumSource, startSec: number, clipSec?: number): MasterLayer {
+    const { layers } = this.state;
+    const start = clamp(startSec, 0, TIMELINE_MAX_SEC);
+    const bpm = this.state.bpm ?? source.loop.bpm;
+    let others = layers;
+    let length = clipSec;
+    let cutShort: string | undefined;
+    if (length === undefined) {
+      const drums = layers.filter((l) => l.kind === "drums");
+      const nextStart = Math.min(...drums.map((l) => l.masterOffsetSec).filter((s) => s > start + ALIGN_SEC));
+      const end = Number.isFinite(nextStart) ? nextStart : arrangementEnd(layers);
+      length = end - start >= CLIP_MIN_SEC ? end - start : (DEFAULT_DRUM_BARS * 240) / bpm;
+      for (const l of drums) {
+        if (l.masterOffsetSec > start - CLIP_MIN_SEC || layerEnd(l) <= start + ALIGN_SEC) continue;
+        others = patched(others, l.id, { clipSec: start - l.masterOffsetSec });
+        cutShort = l.id;
+      }
+    }
+    const layer = drumLayer(source, bpm, start, clamp(length, CLIP_MIN_SEC, CLIP_MAX_SEC));
+    this.createVoice(layer, source.buffer, source.loop.bpm);
+    this.arrange({ layers: [...others, layer] }, { grabCount: this.state.grabCount + 1, selectedLayerId: layer.id }, cutShort);
+    return layer;
+  }
+
+  private nextTransitionId(): string {
+    return `transition-${++this.transitionCounter}`;
   }
 
   private createVoice(layer: MasterLayer, audio: AudioBuffer, bpm: number | null): void {
@@ -305,13 +358,13 @@ export class MasterTrack {
     const index = this.state.layers.findIndex((l) => l.id === id);
     const layers = this.state.layers.filter((l) => l.id !== id);
     const neighbor = layers[Math.min(index, layers.length - 1)]?.id ?? null;
-    this.arrange(layers, this.state.selectedLayerId === id ? { selectedLayerId: neighbor } : {});
+    this.arrange({ layers }, this.state.selectedLayerId === id ? { selectedLayerId: neighbor } : {});
   }
 
   clear(): void {
     this.voices.forEach((voice) => this.retire(voice));
     this.voices.clear();
-    this.arrange([], { selectedLayerId: null });
+    this.arrange({ layers: [] }, { selectedLayerId: null });
   }
 
   selectLayer(id: string): void {
@@ -339,13 +392,13 @@ export class MasterTrack {
   /** Slide a snippet along the timeline. */
   moveLayer(id: string, startSec: number): void {
     if (!Number.isFinite(startSec)) return;
-    this.arrange(patched(this.state.layers, id, { timelineStartSec: clamp(startSec, 0, TIMELINE_MAX_SEC) }));
+    this.arrange({ layers: patched(this.state.layers, id, { masterOffsetSec: clamp(startSec, 0, TIMELINE_MAX_SEC) }) }, {}, id);
   }
 
   /** Shorten a snippet, or stretch it past its audio to make it repeat. */
   trimLayer(id: string, clipSec: number): void {
     if (!Number.isFinite(clipSec)) return;
-    this.arrange(patched(this.state.layers, id, { clipSec: clamp(clipSec, CLIP_MIN_SEC, CLIP_MAX_SEC) }));
+    this.arrange({ layers: patched(this.state.layers, id, { clipSec: clamp(clipSec, CLIP_MIN_SEC, CLIP_MAX_SEC) }) });
   }
 
   /** Move the front edge of a drum snippet, leaving its end in place. The loop starts from its downbeat there. */
@@ -354,14 +407,23 @@ export class MasterTrack {
     if (!layer || layer.kind !== "drums" || !Number.isFinite(startSec)) return;
     const end = layerEnd(layer);
     const start = clamp(startSec, Math.max(0, end - CLIP_MAX_SEC), end - CLIP_MIN_SEC);
-    this.arrange(patched(this.state.layers, id, { timelineStartSec: start, clipSec: end - start }));
+    this.arrange({ layers: patched(this.state.layers, id, { masterOffsetSec: start, clipSec: end - start }) });
   }
 
-  /** Choose how a snippet takes over from the one before it. */
-  setLayerTransition(id: string, { preset, durationSec }: SnippetTransition): void {
-    if (!Number.isFinite(durationSec)) return;
-    const transition = { preset, durationSec: clamp(durationSec, TRANSITION_MIN_SEC, TRANSITION_MAX_SEC) };
-    this.arrange(withTransition(this.state.layers, id, transition));
+  /**
+   * Choose how a layer comes in ("cut" for no transition). It takes over from `fromLayerId`, or from the
+   * layer before it on its own line when that is left out.
+   */
+  setTransition(toLayerId: string, type: TransitionId, durationSec: number, fromLayerId?: string): void {
+    if (!this.voices.has(toLayerId) || !Number.isFinite(durationSec)) return;
+    const next = withTransition(this.state, {
+      id: this.nextTransitionId(),
+      type,
+      fromLayerId: fromLayerId ?? predecessorOf(this.state.layers, toLayerId)?.id ?? null,
+      toLayerId,
+      durationSec: clamp(durationSec, TRANSITION_MIN_SEC, TRANSITION_MAX_SEC),
+    });
+    this.arrange(next, { selectedLayerId: toLayerId });
   }
 
   setKeepPlaying(keepPlaying: boolean): void {
@@ -379,9 +441,17 @@ export class MasterTrack {
     this.update({ layers });
   }
 
-  /** Commits a new layout, and reschedules the snippets it changes if the arrangement is playing. */
-  private arrange(layout: MasterLayer[], extra: Partial<MasterTrackState> = {}): void {
+  /**
+   * Commits a new layout, and reschedules whatever it changes if the arrangement is playing.
+   * `movedId` is a layer that was moved away from its place, so its transitions may need a new partner.
+   */
+  private arrange(
+    { layers: layout, masterTransitions = this.state.masterTransitions }: Pick<Arrangement, "layers"> & Partial<Arrangement>,
+    extra: Partial<MasterTrackState> = {},
+    movedId?: string,
+  ): void {
     const before = this.plans;
+    const risersBefore = this.riserPlans;
     // The oldest sample with a known tempo sets it (samples come first), else the oldest drum loop.
     const bpm = layout.map((l) => this.voices.get(l.id)?.bpm ?? null).find((b) => b !== null) ?? null;
     const layers = layout.map((layer) => {
@@ -389,10 +459,12 @@ export class MasterTrack {
       if (voice?.kind !== "drums" || voice.bpm === null) return layer;
       return { ...layer, durationSec: voice.audio.duration / computeDrumRate(bpm, voice.bpm) };
     });
-    this.plans = planLayers(layers);
+    const transitions = relinkTransitions({ layers, masterTransitions }, movedId);
+    this.plans = planLayers(layers, transitions);
+    this.riserPlans = planRisers(layers, transitions);
     const durationSec = arrangementEnd(layers);
     this.parkedSec = Math.min(this.parkedSec, durationSec);
-    this.update({ layers, bpm, durationSec, ...extra });
+    this.update({ layers, masterTransitions: transitions, bpm, durationSec, ...extra });
     // Dotted-eighth echoes, halved until they fit the delay line.
     let delay = 45 / (bpm ?? 120);
     while (delay > 0.9) delay /= 2;
@@ -403,8 +475,15 @@ export class MasterTrack {
     this.plans.forEach((plan, id) => {
       const voice = this.voices.get(id);
       if (!voice || JSON.stringify(before.get(id)) === JSON.stringify(plan)) return;
-      this.cancelPasses(voice, cue.time);
+      cancelPasses(voice.passes, cue.time);
       this.schedule(voice, plan, cue, true);
+    });
+    const changed = (id: string) => JSON.stringify(risersBefore.get(id)) !== JSON.stringify(this.riserPlans.get(id));
+    this.riserPasses.forEach((passes, id) => {
+      if (changed(id)) cancelPasses(passes, cue.time);
+    });
+    this.riserPlans.forEach((plan, id) => {
+      if (changed(id)) this.scheduleRiser(id, plan, cue);
     });
   }
 
@@ -467,7 +546,7 @@ export class MasterTrack {
       return;
     }
     const time = this.nextStartTime();
-    this.voices.forEach((voice) => this.cancelPasses(voice, time));
+    this.cancelAll(time);
     this.playFrom({ time, offsetSec: Math.min(target, Math.max(0, this.state.durationSec - 0.05)) });
   }
 
@@ -484,10 +563,15 @@ export class MasterTrack {
   private playFrom(cue: MasterCue): void {
     this.setOrigin(cue, () => cue.offsetSec);
     this.endingAt = null;
+    this.scheduleAll(cue, true);
+  }
+
+  private scheduleAll(cue: MasterCue, reset: boolean): void {
     this.plans.forEach((plan, id) => {
       const voice = this.voices.get(id);
-      if (voice) this.schedule(voice, plan, cue, true);
+      if (voice) this.schedule(voice, plan, cue, reset);
     });
+    this.riserPlans.forEach((plan, id) => this.scheduleRiser(id, plan, cue));
   }
 
   private setOrigin({ time, offsetSec }: MasterCue, positionBefore: (now: number) => number): void {
@@ -507,17 +591,35 @@ export class MasterTrack {
     const startTime = timeAt(from) - voice.latencySec;
     const isDrums = voice.kind === "drums";
     const rate = isDrums ? voice.audio.duration / plan.loopSec : 1;
-    const player = new this.tone.Player({
+    const source = new this.tone.ToneBufferSource({
+      url: voice.audio,
       loop: true,
+      loopStart: 0,
+      loopEnd: voice.audio.duration,
       playbackRate: rate,
       fadeIn: isDrums ? DRUM_FADE_SEC : EDGE_FADE_SEC,
       fadeOut: EDGE_FADE_SEC,
     }).connect(voice.pitchShift ?? voice.lowpass);
-    player.buffer = new this.tone.ToneAudioBuffer(voice.audio);
-    player.setLoopPoints(0, voice.audio.duration);
-    // Player offsets and durations count seconds of audio, so they scale with the playback rate.
-    player.start(startTime, ((from - plan.startSec) * rate) % voice.audio.duration, (plan.endSec - from) * rate);
-    voice.passes.add({ player, startTime, endTime: timeAt(plan.endSec) });
+    // Offsets count seconds of audio, so they scale with the playback rate. Joining in the middle of a
+    // tape stop, less audio has gone by than time.
+    const brakeStart = plan.endSec - plan.brakeSec;
+    const braked = plan.brakeSec > 0 ? Math.max(0, from - brakeStart) : 0;
+    const lost = braked > 0 ? braked ** 2 / (2 * plan.brakeSec) : 0;
+    source.start(startTime, ((from - plan.startSec - lost) * rate) % voice.audio.duration, plan.endSec - from - EDGE_FADE_SEC);
+    if (plan.brakeSec > 0) {
+      source.playbackRate.setValueAtTime(rate * (1 - braked / plan.brakeSec), timeAt(Math.max(from, brakeStart)) - voice.latencySec);
+      source.playbackRate.linearRampToValueAtTime(0, timeAt(plan.endSec) - voice.latencySec);
+    }
+    voice.passes.add({
+      startTime,
+      endTime: timeAt(plan.endSec),
+      latencySec: voice.latencySec,
+      stop: (time) => source.stop(time),
+      dispose: () => {
+        source.stop();
+        source.dispose();
+      },
+    });
 
     const values = (p: PlanPoint) => [p.gain, p.echo, this.openHz(p.open), p.thin * THIN_HZ];
     values(planAt(plan, from)).forEach((value, i) => params[i].setValueAtTime(value, timeAt(from)));
@@ -527,26 +629,61 @@ export class MasterTrack {
     }
   }
 
+  /** Schedules one riser from `cue` to the moment it lands. */
+  private scheduleRiser(id: string, { startSec, endSec }: RiserPlan, cue: MasterCue): void {
+    const from = Math.max(startSec, cue.offsetSec);
+    if (from >= endSec - 0.05) return;
+    const { tone } = this;
+    const timeAt = (sec: number) => cue.time + (sec - cue.offsetSec);
+    const progress = (from - startSec) / (endSec - startSec);
+    const startTime = timeAt(from);
+    const endTime = timeAt(endSec);
+
+    const swell = new tone.Gain(0).connect(this.bus);
+    const band = new tone.BiquadFilter({ type: "bandpass", frequency: RISER_LOW_HZ, Q: RISER_Q }).connect(swell);
+    const noise = new tone.Noise({ type: "white", fadeOut: RISER_FADE_SEC }).connect(band);
+
+    band.frequency.setValueAtTime(RISER_LOW_HZ * (RISER_HIGH_HZ / RISER_LOW_HZ) ** progress, startTime);
+    band.frequency.exponentialRampToValueAtTime(RISER_HIGH_HZ, endTime);
+    swell.gain.setValueAtTime(RISER_GAIN * progress ** 2, startTime);
+    for (let i = 1; i <= RISER_STEPS; i++) {
+      const x = i / RISER_STEPS;
+      if (x > progress) swell.gain.linearRampToValueAtTime(RISER_GAIN * x ** 2, timeAt(startSec + x * (endSec - startSec)));
+    }
+    noise.start(startTime).stop(endTime);
+
+    const passes = this.riserPasses.get(id) ?? new Set<Pass>();
+    this.riserPasses.set(id, passes);
+    passes.add({
+      startTime,
+      endTime,
+      latencySec: 0,
+      // The noise already has its end scheduled, which Tone.Noise cannot bring forward: close the swell instead.
+      stop: (time) => {
+        swell.gain.cancelAndHoldAtTime(time);
+        swell.gain.linearRampToValueAtTime(0, time + RISER_FADE_SEC);
+      },
+      dispose: () => {
+        noise.dispose();
+        band.dispose();
+        swell.dispose();
+      },
+    });
+  }
+
   /** Low-pass cutoff for an openness of 0–1. Fully open is the Nyquist frequency, i.e. no filtering. */
   private openHz(open = 1): number {
     const nyquist = this.tone.getContext().sampleRate / 2;
     return MUFFLED_HZ * (nyquist / MUFFLED_HZ) ** open;
   }
 
-  private cancelPasses(voice: LayerVoice, time: number): void {
-    voice.passes.forEach((pass) => {
-      if (pass.startTime >= time - voice.latencySec) {
-        disposePlayer(pass.player);
-        voice.passes.delete(pass);
-      } else if (pass.endTime > time) {
-        pass.player.stop(time - voice.latencySec);
-        pass.endTime = time;
-      }
-    });
+  private cancelAll(time: number): void {
+    this.voices.forEach((voice) => cancelPasses(voice.passes, time));
+    this.riserPasses.forEach((passes) => cancelPasses(passes, time));
   }
 
   private halt(time: number): void {
-    this.voices.forEach((voice) => this.cancelPasses(voice, time));
+    this.cancelAll(time);
     this.endingAt = null;
     this.originFrom = 0;
     this.update({ isPlaying: false });
@@ -555,12 +692,10 @@ export class MasterTrack {
   /** Runs on the context's worker-driven tick, which keeps going in background tabs. */
   private readonly tick = (): void => {
     const now = this.tone.immediate();
-    this.voices.forEach((voice) => {
-      voice.passes.forEach((pass) => {
-        if (pass.endTime + 0.25 > now) return;
-        disposePlayer(pass.player);
-        voice.passes.delete(pass);
-      });
+    this.voices.forEach((voice) => dropFinished(voice.passes, now));
+    this.riserPasses.forEach((passes, id) => {
+      dropFinished(passes, now);
+      if (passes.size === 0) this.riserPasses.delete(id);
     });
     if (!this.state.isPlaying) return;
 
@@ -584,10 +719,7 @@ export class MasterTrack {
     const cue: MasterCue = { time, offsetSec: 0 };
     const { origin } = this;
     this.setOrigin(cue, (t) => t - origin);
-    this.plans.forEach((plan, id) => {
-      const voice = this.voices.get(id);
-      if (voice) this.schedule(voice, plan, cue, false);
-    });
+    this.scheduleAll(cue, false);
     this.options.onLoop(time);
   };
 
@@ -626,6 +758,9 @@ export class MasterTrack {
     this.voices.forEach(disposeVoice);
     this.voices.clear();
     this.plans.clear();
+    this.riserPasses.forEach(disposePasses);
+    this.riserPasses.clear();
+    this.riserPlans.clear();
     this.echo.dispose();
     this.bus.dispose();
   }
@@ -639,14 +774,51 @@ function layerGain(layer: MasterLayer): number {
   return layer.muted ? 0 : 10 ** (layer.volumeDb / 20);
 }
 
-function disposePlayer(player: ToneNS.Player): void {
-  player.stop();
-  player.dispose();
+function drumLayer({ id, loop, buffer, volumeDb }: MasterDrumSource, bpm: number, startSec: number, clipSec: number): MasterLayer {
+  return {
+    id,
+    kind: "drums",
+    trackId: loop.id,
+    trackTitle: loop.name,
+    sourceUrl: loop.src,
+    startTimeSec: 0,
+    durationSec: buffer.duration / computeDrumRate(bpm, loop.bpm),
+    pitchSemitones: 0,
+    volumeDb: clamp(volumeDb, LAYER_VOLUME_MIN, LAYER_VOLUME_MAX),
+    muted: false,
+    masterOffsetSec: startSec,
+    clipSec,
+  };
+}
+
+/** Drops runs that have not started by `time`, and ends the ones that are sounding there. */
+function cancelPasses(passes: Set<Pass>, time: number): void {
+  passes.forEach((pass) => {
+    if (pass.startTime >= time - pass.latencySec) {
+      pass.dispose();
+      passes.delete(pass);
+    } else if (pass.endTime > time) {
+      pass.stop(time - pass.latencySec);
+      pass.endTime = time;
+    }
+  });
+}
+
+function dropFinished(passes: Set<Pass>, now: number): void {
+  passes.forEach((pass) => {
+    if (pass.endTime + 0.25 > now) return;
+    pass.dispose();
+    passes.delete(pass);
+  });
+}
+
+function disposePasses(passes: Set<Pass>): void {
+  passes.forEach((pass) => pass.dispose());
+  passes.clear();
 }
 
 function disposeVoice(voice: LayerVoice): void {
-  voice.passes.forEach((pass) => disposePlayer(pass.player));
-  voice.passes.clear();
+  disposePasses(voice.passes);
   voice.pitchShift?.dispose();
   voice.lowpass.dispose();
   voice.highpass.dispose();

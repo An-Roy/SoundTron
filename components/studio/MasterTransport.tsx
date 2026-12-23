@@ -62,7 +62,7 @@ export function MasterTransport({ engine, snapshot }: MasterTransportProps) {
         <p className="truncate font-serif text-[28px] leading-none">Master track</p>
         <p className="mt-1 truncate text-[10px] text-ink-soft">
           {selected
-            ? `${selected.trackTitle}: in at ${formatTime(selected.timelineStartSec, true)}, plays ${selected.clipSec.toFixed(1)}s`
+            ? `${selected.trackTitle}: in at ${formatTime(selected.masterOffsetSec, true)}, plays ${selected.clipSec.toFixed(1)}s`
             : "Drag snippets to arrange them"}
         </p>
       </div>

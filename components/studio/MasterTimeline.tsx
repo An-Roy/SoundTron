@@ -5,8 +5,8 @@ import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { CLIP_MAX_SEC, CLIP_MIN_SEC } from "@/lib/audio/master-track";
 import { clamp, formatTime } from "@/lib/audio/time";
 import { snapOffset, timelineBeatSec, timelineViewSec, type LayerPreview } from "@/lib/audio/timeline";
-import { layerEnd } from "@/lib/audio/transitions";
-import type { MasterLayer, StudioSnapshot } from "@/types/audio";
+import { layerEnd, playsOnPast, transitionInfo } from "@/lib/audio/transitions";
+import type { MasterLayer, MasterTransition, StudioSnapshot } from "@/types/audio";
 
 interface MasterTimelineProps {
   engine: AudioEngine;
@@ -29,7 +29,7 @@ type Drag =
  * A drag previews on screen and is sent to the engine on release, so playback is cut over only once.
  */
 export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimelineProps) {
-  const { layers, durationSec, selectedLayerId } = snapshot.master;
+  const { layers, masterTransitions, durationSec, selectedLayerId } = snapshot.master;
   const areaRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
 
@@ -65,7 +65,7 @@ export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimel
         kind: target.closest("[data-trim]") ? "trim" : target.closest("[data-trim-start]") ? "trim-start" : "move",
         id: layer.id,
         grabSec: secAt(e),
-        startSec: layer.timelineStartSec,
+        startSec: layer.masterOffsetSec,
         clipSec: layer.clipSec,
       });
     } else if (target.closest("[data-pin]")) {
@@ -83,18 +83,18 @@ export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimel
     if (!layer) return;
     const delta = secAt(e) - drag.grabSec;
     // Ignore the wobble of a plain click.
-    if (Math.abs((delta / viewSec) * width()) < 3 && drag.startSec === layer.timelineStartSec && drag.clipSec === layer.clipSec) return;
+    if (Math.abs((delta / viewSec) * width()) < 3 && drag.startSec === layer.masterOffsetSec && drag.clipSec === layer.clipSec) return;
     if (drag.kind === "move") {
-      const start = layer.timelineStartSec + delta;
+      const start = layer.masterOffsetSec + delta;
       setDrag({ ...drag, startSec: Math.max(0, start + snap(layer.id, [start, start + layer.clipSec])) });
     } else if (drag.kind === "trim-start") {
       const end = layerEnd(layer);
-      const start = layer.timelineStartSec + delta;
+      const start = layer.masterOffsetSec + delta;
       const startSec = clamp(start + snap(layer.id, [start]), 0, end - CLIP_MIN_SEC);
       setDrag({ ...drag, startSec, clipSec: end - startSec });
     } else {
       const end = layerEnd(layer) + delta;
-      const clipSec = end + snap(layer.id, [end]) - layer.timelineStartSec;
+      const clipSec = end + snap(layer.id, [end]) - layer.masterOffsetSec;
       setDrag({ ...drag, clipSec: clamp(clipSec, CLIP_MIN_SEC, CLIP_MAX_SEC) });
     }
   };
@@ -113,7 +113,7 @@ export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimel
     const direction = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     const step = direction * (beatSec ?? 0.1);
     if (direction !== 0 && e.shiftKey) engine.trimMasterLayer(layer.id, layer.clipSec + step);
-    else if (direction !== 0) engine.moveMasterLayer(layer.id, layer.timelineStartSec + step);
+    else if (direction !== 0) engine.moveMasterLayer(layer.id, layer.masterOffsetSec + step);
     else if (e.key === "ArrowDown") engine.cycleMasterLayer(1);
     else if (e.key === "ArrowUp") engine.cycleMasterLayer(-1);
     else if (e.key === "Delete") engine.removeMasterLayer(layer.id);
@@ -144,14 +144,35 @@ export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimel
         </div>
 
         <ul aria-label="Snippets" role="listbox">
-          {layers.map((layer) => {
+          {layers.map((layer, i) => {
+            const incoming = masterTransitions.find((t) => t.toLayerId === layer.id) ?? null;
+            const tapeStop =
+              masterTransitions.find((t) => {
+                const to = layers.find((l) => l.id === t.toLayerId);
+                return t.fromLayerId === layer.id && t.type === "tape-stop" && to !== undefined && !playsOnPast(layer, to);
+              }) ?? null;
+            const riserSec = incoming?.type === "riser" ? Math.min(incoming.durationSec, layer.masterOffsetSec) : 0;
             const dragged = drag && drag.kind !== "pin" && drag.id === layer.id ? drag : gesturePreview?.id === layer.id ? gesturePreview : null;
             return (
               <li key={layer.id} role="presentation" className="relative h-7 border-b border-ink/15">
+                {riserSec > 0 && !dragged && (
+                  <svg
+                    aria-hidden
+                    viewBox="0 0 10 10"
+                    preserveAspectRatio="none"
+                    style={{ left: percent(layer.masterOffsetSec - riserSec), width: percent(riserSec) }}
+                    className="pointer-events-none absolute inset-y-0.5 h-6"
+                  >
+                    <path d="M0 10Q7 9 10 0V10Z" fill="#9E3A4D" fillOpacity="0.75" />
+                  </svg>
+                )}
                 <Clip
                   layer={layer}
+                  number={i + 1}
+                  incoming={incoming}
+                  tapeStop={tapeStop}
                   peaks={engine.getMasterLayerPeaks(layer.id)}
-                  startSec={dragged?.startSec ?? layer.timelineStartSec}
+                  startSec={dragged?.startSec ?? layer.masterOffsetSec}
                   clipSec={dragged?.clipSec ?? layer.clipSec}
                   viewSec={viewSec}
                   selected={layer.id === selectedLayerId}
@@ -175,6 +196,11 @@ export function MasterTimeline({ engine, snapshot, gesturePreview }: MasterTimel
 
 interface ClipProps {
   layer: MasterLayer;
+  /** Counts from 1, as in the rack. What voice commands call this layer. */
+  number: number;
+  /** The transition into this layer, and the tape stop at its end, if any. */
+  incoming: MasterTransition | null;
+  tapeStop: MasterTransition | null;
   peaks: Float32Array | null;
   startSec: number;
   clipSec: number;
@@ -184,12 +210,13 @@ interface ClipProps {
   onKeyDown: (e: KeyboardEvent) => void;
 }
 
-function Clip({ layer, peaks, startSec, clipSec, viewSec, selected, onSelect, onKeyDown }: ClipProps) {
+function Clip({ layer, number, incoming, tapeStop, peaks, startSec, clipSec, viewSec, selected, onSelect, onKeyDown }: ClipProps) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const { kind, trackTitle, durationSec, pitchSemitones, transition, muted } = layer;
+  const { kind, trackTitle, durationSec, pitchSemitones, muted } = layer;
   const wave = useMemo(() => (peaks ? peaksPath(peaks) : ""), [peaks]);
   const repeats = Math.ceil(clipSec / durationSec - 0.001);
-  const fadeSec = transition.preset === "cut" ? 0 : Math.min(transition.durationSec, clipSec);
+  const fadeSec = incoming && transitionInfo(incoming.type).enter ? Math.min(incoming.durationSec, clipSec) : 0;
+  const brakeSec = tapeStop ? Math.min(tapeStop.durationSec, clipSec) : 0;
   const pitch = pitchSemitones === 0 ? "" : ` ${pitchSemitones > 0 ? "+" : ""}${pitchSemitones} st`;
 
   // Selecting from the rack (or a gesture) brings the lane into view.
@@ -203,7 +230,7 @@ function Clip({ layer, peaks, startSec, clipSec, viewSec, selected, onSelect, on
       data-clip={layer.id}
       role="option"
       aria-selected={selected}
-      aria-label={`${trackTitle}, starts at ${formatTime(startSec, true)}, plays ${clipSec.toFixed(1)} seconds`}
+      aria-label={`${number}, ${trackTitle}, starts at ${formatTime(startSec, true)}, plays ${clipSec.toFixed(1)} seconds`}
       tabIndex={0}
       onFocus={onSelect}
       onKeyDown={onKeyDown}
@@ -241,7 +268,20 @@ function Clip({ layer, peaks, startSec, clipSec, viewSec, selected, onSelect, on
           <path d="M0 10L10 0" stroke="#F7EEDD" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
         </svg>
       )}
+      {brakeSec > 0 && (
+        <svg
+          aria-hidden
+          viewBox="0 0 10 10"
+          preserveAspectRatio="none"
+          style={{ width: `${(brakeSec / clipSec) * 100}%` }}
+          className="absolute inset-y-0 right-0 h-full"
+        >
+          <path d="M0 0Q9 1 10 10V0Z" fill="#1E1916" fillOpacity="0.6" />
+          <path d="M0 0Q9 1 10 10" fill="none" stroke="#F7EEDD" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        </svg>
+      )}
       <span className={`absolute inset-y-0 right-3 truncate ${kind === "drums" ? "left-3" : "left-1.5"} text-[10px] font-medium leading-[22px]`}>
+        <b className="mr-1 font-semibold">{number}</b>
         {trackTitle}
         {pitch}
       </span>

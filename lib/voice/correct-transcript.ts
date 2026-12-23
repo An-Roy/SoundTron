@@ -109,6 +109,8 @@ const STUDIO_WORDS = [
   "breakbeat", "punchy", "funky", "dusty", "chill", "dance", "club", "808",
   "load", "play", "run", "pull", "go", "jump", "skip", "start", "seconds", "second", "minute", "minutes",
   "soundtron", "track", "song", "higher", "lower",
+  "master", "snippet", "snippets", "layer", "layers", "pad", "pads", "next", "previous", "cycle", "open", "close", "between",
+  "transition", "transitions", "riser", "tape", "stop", "filter", "sweep", "crossfade", "fade", "echo", "breath", "bass", "swap", "cut",
 ];
 
 /** Common English words that must never be rewritten (they are usually heard correctly). */

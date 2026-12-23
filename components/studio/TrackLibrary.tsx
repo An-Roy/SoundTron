@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { useScrollIntoViewWhen } from "@/hooks/useScrollIntoViewWhen";
 import type { TrackCrate } from "@/hooks/useTrackCrate";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import type { StudioSnapshot } from "@/types/audio";
@@ -10,6 +11,8 @@ interface TrackLibraryProps {
   engine: AudioEngine;
   snapshot: StudioSnapshot;
   crate: TrackCrate;
+  /** True while the crate is the active view; otherwise it makes room for the Master Track. */
+  expanded: boolean;
 }
 
 /** Sleeve colors, dealt out in crate order: [sleeve, artwork]. */
@@ -22,7 +25,8 @@ const SLEEVES = [
 ] as const;
 
 /** Track crate: library records and this session's uploads, in a bounded scrolling bin. */
-export function TrackLibrary({ engine, snapshot, crate }: TrackLibraryProps) {
+export function TrackLibrary({ engine, snapshot, crate, expanded }: TrackLibraryProps) {
+  const sectionRef = useScrollIntoViewWhen<HTMLElement>(expanded);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { track: current, isPlaying } = snapshot;
   const loading = snapshot.trackStatus === "loading";
@@ -49,7 +53,11 @@ export function TrackLibrary({ engine, snapshot, crate }: TrackLibraryProps) {
   ];
 
   return (
-    <section aria-label="Track crate" className="faceplate flex max-h-80 min-h-44 flex-col lg:max-h-none lg:min-h-[150px] lg:flex-1">
+    <section
+      ref={sectionRef}
+      aria-label="Track crate"
+      className={`faceplate flex min-h-44 flex-col ${expanded ? "max-h-80 lg:max-h-none lg:min-h-[150px] lg:flex-1" : "max-h-44 lg:h-[190px] lg:min-h-0 lg:shrink-0"}`}
+    >
       <header className="engraved flex items-baseline justify-between px-3 pb-2 pt-2.5">
         <h2 className={TITLE}>Track crate</h2>
         <span className="text-[11px] text-ink-soft">{records.length === 1 ? "1 record" : `${records.length} records`}</span>

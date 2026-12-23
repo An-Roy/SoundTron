@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useScrollIntoViewWhen } from "@/hooks/useScrollIntoViewWhen";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { LAYER_VOLUME_MAX, LAYER_VOLUME_MIN } from "@/lib/audio/master-track";
 import { formatTime } from "@/lib/audio/time";
@@ -10,10 +11,13 @@ import { FOCUS, KEY, TITLE } from "./ui";
 interface MasterTrackRackProps {
   engine: AudioEngine;
   snapshot: StudioSnapshot;
+  /** True while the Master Track is the active view: the rack takes over the left side from the crate. */
+  expanded: boolean;
 }
 
 /** Master Track: the mixer for every grabbed snippet. They are arranged on the Master deck (MasterTimeline). */
-export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
+export function MasterTrackRack({ engine, snapshot, expanded }: MasterTrackRackProps) {
+  const sectionRef = useScrollIntoViewWhen<HTMLElement>(expanded);
   const { master } = snapshot;
   const { layers, isPlaying, keepPlaying } = master;
   /** The engine's one selection, shared with the timeline and transition pads. On the Master deck, pointing left / right steps it. */
@@ -22,14 +26,29 @@ export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
 
   return (
     <section
+      ref={sectionRef}
       aria-label="Master Track"
-      className="faceplate faceplate-metal flex max-h-96 shrink-0 flex-col lg:max-h-[62%]"
+      className={`faceplate faceplate-metal flex flex-col ${expanded ? "max-h-[60dvh] shrink-0 lg:max-h-none lg:min-h-0 lg:flex-1" : "max-h-72 shrink-0 lg:max-h-[48%]"}`}
     >
       <header className="engraved flex items-center justify-between gap-2 px-3 pb-2 pt-2">
         <h2 className={TITLE}>Master track</h2>
-        <span className="lcd shrink-0 whitespace-nowrap px-1.5 py-1 text-[10px] leading-none tabular-nums">
-          {layers.length} {layers.length === 1 ? "LAYER" : "LAYERS"}
-        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            aria-label={`${layers.length} ${layers.length === 1 ? "layer" : "layers"}`}
+            className="lcd whitespace-nowrap px-1.5 py-1 text-[10px] leading-none tabular-nums"
+          >
+            {layers.length}
+          </span>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => engine.setDeckMode(expanded ? "source" : "master")}
+            title={expanded ? "Close the Master Track and go back to the track crate" : "Open the Master Track and its timeline"}
+            className={`h-6 px-2 text-[10px] font-medium ${KEY}`}
+          >
+            {expanded ? "Close" : "Open"}
+          </button>
+        </div>
       </header>
 
       <div className="flex gap-1.5 px-2 pt-2">
@@ -75,8 +94,8 @@ export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
         </p>
       ) : (
         <ul className="well scroller m-2 min-h-0 flex-1">
-          {layers.map((layer) => (
-            <LayerCard key={layer.id} engine={engine} layer={layer} active={layer.id === activeLayerId} />
+          {layers.map((layer, i) => (
+            <LayerCard key={layer.id} engine={engine} layer={layer} number={i + 1} active={layer.id === activeLayerId} />
           ))}
         </ul>
       )}
@@ -87,12 +106,14 @@ export function MasterTrackRack({ engine, snapshot }: MasterTrackRackProps) {
 interface LayerCardProps {
   engine: AudioEngine;
   layer: MasterLayer;
+  /** Counts from 1. What voice commands call this layer. */
+  number: number;
   active: boolean;
 }
 
-function LayerCard({ engine, layer, active }: LayerCardProps) {
+function LayerCard({ engine, layer, number, active }: LayerCardProps) {
   const ref = useRef<HTMLLIElement | null>(null);
-  const { id, kind, trackTitle, startTimeSec, durationSec, pitchSemitones, volumeDb, muted, timelineStartSec, clipSec } = layer;
+  const { id, kind, trackTitle, startTimeSec, durationSec, pitchSemitones, volumeDb, muted, masterOffsetSec, clipSec } = layer;
 
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -106,6 +127,7 @@ function LayerCard({ engine, layer, active }: LayerCardProps) {
       }`}
     >
       <div className="flex items-center gap-1.5">
+        <span className="w-4 shrink-0 text-center text-[11px] font-semibold tabular-nums text-maroon">{number}</span>
         <button
           type="button"
           onClick={() => engine.selectMasterLayer(id)}
@@ -129,7 +151,7 @@ function LayerCard({ engine, layer, active }: LayerCardProps) {
         {kind === "drums" ? (
           <>
             <span className="text-ink-soft">
-              {formatTime(timelineStartSec)}–{formatTime(timelineStartSec + clipSec)}
+              {formatTime(masterOffsetSec)}–{formatTime(masterOffsetSec + clipSec)}
             </span>
             <span className="rounded-[3px] bg-ink px-1 py-0.5 leading-none text-ivory">Drums</span>
           </>

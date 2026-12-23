@@ -1,4 +1,4 @@
-# SoundTron · Mark 1
+# SoundTron · Mark 2
 
 A 100% client-side AR + Voice AI music sampling studio (Next.js App Router, TypeScript, Tailwind, Tone.js, wavesurfer.js).
 

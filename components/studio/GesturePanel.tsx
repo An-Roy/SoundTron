@@ -77,10 +77,10 @@ function pillText(
     if (label === "PALM") return isPlaying ? "Master playing" : "Master paused";
     const index = layers.findIndex((l) => l.id === selectedLayerId);
     if (index === -1) return NO_LAYERS;
-    const { trackTitle, timelineStartSec, clipSec } = layers[index];
+    const { trackTitle, masterOffsetSec, clipSec } = layers[index];
     switch (label) {
       case "PINCH DRAG":
-        return `MOVE LAYER  ${trackTitle}  at ${formatTime(layerPreview?.startSec ?? timelineStartSec, true)}`;
+        return `MOVE LAYER  ${trackTitle}  at ${formatTime(layerPreview?.startSec ?? masterOffsetSec, true)}`;
       case "RESIZE WINDOW":
         return `RESIZE LAYER  ${trackTitle}  ${(layerPreview?.clipSec ?? clipSec).toFixed(1)} s`;
       case "POINT PREV":
@@ -145,7 +145,7 @@ function previewLayerEdit({ kind, layer }: LayerEdit, targetSec: number, snapsho
     const offset = snapOffset(layers, layer.id, edges, options);
     return offset === 0 && beatSec === null ? Math.round(value * 10) / 10 : value + offset;
   };
-  const startSec = layer.timelineStartSec;
+  const startSec = layer.masterOffsetSec;
   if (kind === "move") {
     const start = Math.max(0, targetSec);
     return { id: layer.id, startSec: Math.max(0, settle(start, [start, start + layer.clipSec])), clipSec: layer.clipSec };
@@ -241,7 +241,7 @@ export function GesturePanel({ engine, snapshot, onGrab, onCameraRunningChange, 
           const viewSec = timelineViewSec(engine.getSnapshot().master.durationSec);
           edit.travelSec += event.deltaX * viewSec * LAYER_TIMELINE_SPAN;
           if (edit.preview || Math.abs(edit.travelSec) >= viewSec * LAYER_MOVE_DEADZONE) {
-            updateLayerEdit(edit, edit.layer.timelineStartSec + edit.travelSec);
+            updateLayerEdit(edit, edit.layer.masterOffsetSec + edit.travelSec);
           }
           return true;
         }

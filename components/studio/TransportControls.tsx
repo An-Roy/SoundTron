@@ -76,7 +76,7 @@ export function TransportControls({ engine, snapshot }: TransportControlsProps) 
 
       <div className="order-first w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
         <p className="truncate font-serif text-[28px] leading-none">{track ? track.title : "SoundTron"}</p>
-        <p className="mt-1 truncate text-[10px] text-ink-soft">{track ? track.artist : "Mark 1 sampling studio"}</p>
+        <p className="mt-1 truncate text-[10px] text-ink-soft">{track ? track.artist : "Mark 2 sampling studio"}</p>
       </div>
 
       <form onSubmit={onSeek} className="relative shrink-0">

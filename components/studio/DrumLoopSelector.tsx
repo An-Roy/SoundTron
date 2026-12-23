@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { AudioEngine } from "@/lib/audio/audio-engine";
 import { rankDrumLoops } from "@/lib/audio/library";
 import type { StudioSnapshot } from "@/types/audio";
@@ -21,6 +21,14 @@ export function DrumLoopSelector({ engine, snapshot }: DrumLoopSelectorProps) {
     [snapshot.library, trackBpm],
   );
   const activeId = snapshot.drumLoop?.id ?? null;
+  /** Chosen but not sounding: its beat was moved to the Master Track. */
+  const cuedId = activeId === null ? snapshot.selectedDrumId : null;
+
+  // Voice and gestures can pick a pad that is scrolled out of sight.
+  const selectedRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [snapshot.selectedDrumId]);
 
   return (
     <section aria-label="Drum pads" className="faceplate faceplate-metal flex max-h-96 min-h-44 flex-col lg:max-h-none lg:min-h-[170px] lg:flex-1">
@@ -50,13 +58,13 @@ export function DrumLoopSelector({ engine, snapshot }: DrumLoopSelectorProps) {
 
       <div className="well scroller m-2 grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 p-2">
         {loops.map((loop) => (
-          <div key={loop.id} className="relative grid">
+          <div key={loop.id} ref={loop.id === snapshot.selectedDrumId ? selectedRef : undefined} className="relative grid">
             <button
               type="button"
               onClick={() => void engine.setDrumLoop(loop.id)}
               title={`Play live: ${loop.tags.join(", ")}`}
               aria-pressed={activeId === loop.id}
-              className={PAD}
+              className={`${PAD} ${cuedId === loop.id ? "outline-2 -outline-offset-2 outline-maroon" : ""}`}
             >
               <span className="line-clamp-2 text-[11px] font-medium leading-tight">{loop.name}</span>
               <span className="text-[10px] tabular-nums opacity-80">{loop.bpm} BPM</span>
@@ -86,7 +94,9 @@ export function DrumLoopSelector({ engine, snapshot }: DrumLoopSelectorProps) {
               ? snapshot.drumTargetBpm
                 ? `Stretched ×${snapshot.drumRate.toFixed(3)} to ${snapshot.drumTargetBpm} BPM`
                 : "Set the track BPM to match tempo"
-              : "Pad plays live, + adds to Master"}
+              : cuedId !== null
+                ? `Selected: ${loops.find((l) => l.id === cuedId)?.name ?? ""}`
+                : "Pad plays live, + adds to Master"}
         </p>
         <label className="mt-1 flex items-center gap-2.5">
           <span className={LABEL}>Level</span>

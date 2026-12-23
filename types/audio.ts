@@ -89,12 +89,29 @@ export interface LoopRegion {
 
 export type EngineStatus = "idle" | "loading" | "ready" | "error";
 
-/** How a snippet takes over from the one before it on the Master Track. */
-export type TransitionPreset = "cut" | "smooth" | "filter" | "bass" | "echo" | "breath";
+/** The transitions library, in pad order. "cut" means no transition. Also the vocabulary Gemini may use. */
+export const TRANSITION_IDS = [
+  "cut",
+  "crossfade",
+  "filter",
+  "bass",
+  "echo",
+  "breath",
+  "riser",
+  "tape-stop",
+  "filter-sweep",
+] as const;
 
-export interface SnippetTransition {
-  preset: TransitionPreset;
-  /** Length of the blend. Kept but unused for "cut". */
+export type TransitionId = (typeof TRANSITION_IDS)[number];
+
+/** How one layer hands over to another on the Master Track. A layer has at most one transition into it. */
+export interface MasterTransition {
+  id: string;
+  type: Exclude<TransitionId, "cut">;
+  /** The layer going out, or null when nothing plays before the incoming one. */
+  fromLayerId: string | null;
+  /** The layer coming in. */
+  toLayerId: string;
   durationSec: number;
 }
 
@@ -114,11 +131,10 @@ export interface MasterLayer {
   pitchSemitones: number;
   volumeDb: number;
   muted: boolean;
-  /** Where the snippet starts on the Master timeline. */
-  timelineStartSec: number;
+  /** Where the layer starts on the Master timeline. */
+  masterOffsetSec: number;
   /** How long it plays there: shorter than `durationSec` trims it, longer repeats it. */
   clipSec: number;
-  transition: SnippetTransition;
 }
 
 /**
@@ -127,10 +143,14 @@ export interface MasterLayer {
  */
 export type DeckMode = "source" | "master";
 
+/** Which left-hand rack is expanded. Follows the deck: the Master Track is open while its deck is selected. */
+export type StudioView = "crate" | "master";
+
 export interface MasterTrackState {
   /** Top-to-bottom order on the timeline: samples oldest first, then drums oldest first. */
   layers: MasterLayer[];
-  /** The snippet that transitions apply to. */
+  masterTransitions: MasterTransition[];
+  /** The layer that the transition pads apply to. */
   selectedLayerId: string | null;
   isPlaying: boolean;
   /** When true the Master Track plays on while the source deck is used. */
@@ -163,7 +183,10 @@ export interface StudioSnapshot {
   pitchSemitones: number;
 
   drumStatus: EngineStatus;
+  /** The loop playing live, or null while the live drum layer is off. */
   drumLoop: DrumLoop | null;
+  /** The pad chosen last. Stays selected when its beat moves to the Master Track, so "this drum" still means it. */
+  selectedDrumId: string | null;
   /** Playback-rate multiplier applied to the drum loop to match `drumTargetBpm` (1 = native). */
   drumRate: number;
   /** Tempo the drum loop is matched to: the Master Track's while it plays, otherwise the source track's. */
@@ -171,6 +194,9 @@ export interface StudioSnapshot {
 
   deckMode: DeckMode;
   master: MasterTrackState;
+  /** The selected transition pad, and the length (in bars) new transitions get. */
+  selectedTransitionId: TransitionId;
+  transitionBars: number;
 
   /** Source deck playback. The Master Track has its own flag in `master.isPlaying`. */
   isPlaying: boolean;

@@ -15,6 +15,7 @@ import {
   type LearnedCorrections,
 } from "@/lib/voice/correct-transcript";
 import type { StudioSnapshot } from "@/types/audio";
+import type { StudioAction } from "@/types/studio-action";
 import type { VoiceCommandRequest, VoiceCommandResponse, VoiceStudioContext } from "@/types/voice-command";
 import { FIELD, KEY, LABEL } from "./ui";
 
@@ -43,7 +44,9 @@ interface Status {
 /** Always-useful bias words; the library's titles and tags are added at runtime. */
 const BASE_BIAS_PHRASES = [
   "pitch", "pitch it down", "pitch it up", "semitones", "seconds", "minute", "drums", "beat", "trap", "808",
-  "lofi", "boom bap", "breakbeat", "house", "OK Sound",
+  "lofi", "boom bap", "breakbeat", "house", "OK Sound", "drum pad", "next drum pad", "master track",
+  "open the master track", "close the master track", "transition", "tape stop", "riser", "crossfade", "filter sweep",
+  "snippet", "between snippet",
 ];
 
 /** Text commands answer in about a second; audio (not used by this bar) needs longer. */
@@ -67,13 +70,23 @@ const STATUS_STYLES: Record<Status["tone"], string> = {
   error: "text-[#f4b3b3]",
 };
 
+const tenths = (sec: number) => Math.round(sec * 10) / 10;
+
 function contextFrom(snapshot: StudioSnapshot): VoiceStudioContext {
   return {
     currentTrackId: snapshot.track?.id ?? null,
     currentTrackBpm: snapshot.track?.bpm ?? null,
-    currentStartSec: snapshot.track ? Math.round(snapshot.region.startSec * 10) / 10 : null,
+    currentStartSec: snapshot.track ? tenths(snapshot.region.startSec) : null,
     currentPitchSemitones: snapshot.pitchSemitones,
-    currentDrumLoopId: snapshot.drumLoop?.id ?? null,
+    currentDrumId: snapshot.selectedDrumId,
+    currentTransitionId: snapshot.selectedTransitionId,
+    masterLayers: snapshot.master.layers.map((l, i) => ({
+      index: i + 1,
+      title: l.trackTitle,
+      kind: l.kind,
+      timestampSec: tenths(l.masterOffsetSec),
+      endSec: tenths(l.masterOffsetSec + l.clipSec),
+    })),
   };
 }
 
@@ -158,13 +171,13 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
         const result = await applyStudioAction(engine, data.action);
         // Transport words ("play", "stop") are not part of StudioAction: handle them here.
         const said = `${payload.kind === "text" ? payload.text : ""} ${data.transcript ?? ""}`;
-        const transport = transportIntent(said);
+        const transport = transportIntent(said, data.action);
         let transportDone: "Playing" | "Stopped" | null = null;
         if (transport === "stop") {
           engine.pauseAll();
           transportDone = "Stopped";
         } else if (transport === "play" || (wasPlaying && result.applied.includes("trackId"))) {
-          if (engine.getSnapshot().track) {
+          if (canPlay(engine.getSnapshot())) {
             engine.playSelectedDeck();
             if (transport === "play") transportDone = "Playing";
           } else if (transport === "play") {
@@ -175,7 +188,7 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
         // The engine clamps a start past the end of the track; say so instead of claiming the exact time.
         const after = engine.getSnapshot();
         if (
-          data.action.startTimeSec !== null &&
+          data.action.startTimeSec !== undefined &&
           after.track &&
           result.applied.includes("startTimeSec") &&
           Math.abs(after.region.startSec - data.action.startTimeSec) > 1
@@ -185,12 +198,14 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
           );
         }
         const nothingApplied = result.applied.length === 0 && transportDone === null;
+        // The server words the source deck changes; the pads and the Master Track report what they really did.
+        const done = [data.message, ...result.messages].filter(Boolean).join(". ");
         const message =
           result.applied.length === 0 && transportDone
             ? transportDone
-            : transportDone === "Playing" && !/play/i.test(data.message)
-              ? `${data.message}, playing`
-              : data.message;
+            : transportDone === "Playing" && !/\bplaying\b/i.test(done)
+              ? `${done}, playing`
+              : done;
         // Learning: on-device fixes that led to a clean, working command are remembered.
         if (!nothingApplied && result.warnings.length === 0 && corrections.length > 0 && payload.kind === "text" && payload.rawText) {
           learnedRef.current = learnFromCommand(learnedRef.current, payload.rawText, payload.text);
@@ -198,7 +213,12 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
         }
         setStatus({
           tone: result.warnings.length > 0 || nothingApplied ? "warn" : "ok",
-          text: result.warnings.length > 0 ? `${message} (${result.warnings.join("; ")})` : message,
+          text:
+            result.warnings.length === 0
+              ? message
+              : message
+                ? `${message} (${result.warnings.join("; ")})`
+                : result.warnings.join("; "),
           transcript: payload.kind === "text" && payload.rawText ? payload.rawText : data.transcript || undefined,
           corrections,
         });
@@ -232,7 +252,7 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
       if (intent === "stop") {
         engine.pauseAll();
         setStatus({ tone: "ok", text: "Stopped" });
-      } else if (engine.getSnapshot().track) {
+      } else if (canPlay(engine.getSnapshot())) {
         engine.playSelectedDeck();
         setStatus({ tone: "ok", text: "Playing" });
       } else {
@@ -456,9 +476,22 @@ function CorrectedText({ text, corrections }: { text: string; corrections: Corre
   );
 }
 
-/** "play" / "stop" in a command, which StudioAction has no field for. */
-function transportIntent(said: string): "play" | "stop" | null {
-  const t = said.toLowerCase();
+/** Whether the selected deck has anything to play. */
+function canPlay({ deckMode, master, track }: StudioSnapshot): boolean {
+  return deckMode === "master" ? master.layers.length > 0 : track !== null;
+}
+
+/**
+ * "play" / "stop" in a command, which StudioAction has no field for. In commands about the pads or the
+ * Master Track those words usually mean something else ("add a tape stop", "drop it at the start"), so
+ * there they only count when spoken as a step of their own ("... and play it", "stop and ...").
+ */
+function transportIntent(said: string, action: StudioAction): "play" | "stop" | null {
+  const t = said.toLowerCase().replace(/\btape[\s-]?stop(s|ped|ping)?\b/g, " ");
+  if (action.drumAction || action.addDrumToMaster || action.transitionAction || action.addTransitionBetween || action.masterView) {
+    const step = /(?:^|\b(?:and|then)\s+|[,.;]\s*)(play|stop|pause)\b/.exec(t);
+    return step ? (step[1] === "play" ? "play" : "stop") : null;
+  }
   if (/\b(stop|pause|halt|kill it|cut it)\b/.test(t)) return "stop";
   if (/\b(play|playing|start|run|resume|spin|put on|drop it|hit it)\b/.test(t)) return "play";
   return null;

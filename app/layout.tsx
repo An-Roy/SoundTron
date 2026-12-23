@@ -16,7 +16,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SoundTron · Mark 1",
+  title: "SoundTron · Mark 2",
   description: "Browser-based AR + Voice AI music sampling studio",
 };
 

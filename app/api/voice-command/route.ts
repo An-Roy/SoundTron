@@ -5,14 +5,15 @@ import {
   buildStudioActionJsonSchema,
   isEmptyStudioAction,
   parseGeminiStudioReply,
-  toStudioAction,
 } from "@/lib/voice/studio-action-schema";
-import { buildConfirmation, buildSystemInstruction } from "@/lib/voice/voice-prompt";
+import { TRANSITION_IDS } from "@/types/audio";
+import { buildConfirmation, buildSystemInstruction, describeStudioState } from "@/lib/voice/voice-prompt";
 import {
   VOICE_AUDIO_MIME_TYPES,
   type VoiceAudioMimeType,
   type VoiceCommandRequest,
   type VoiceCommandResponse,
+  type VoiceMasterLayer,
   type VoiceStudioContext,
 } from "@/types/voice-command";
 
@@ -32,7 +33,7 @@ const MAX_TEXT_CHARS = 500;
 /** Per-attempt budgets (up to 3 attempts must fit maxDuration). A text parse normally answers in well under a second, so fail over fast. */
 const TEXT_ATTEMPT_TIMEOUT_MS = 3_500;
 const AUDIO_ATTEMPT_TIMEOUT_MS = 8_000;
-/** The JSON answer is ~60 tokens; a hard cap keeps a confused model from rambling. */
+/** The JSON answer is 20-80 tokens; a hard cap keeps a confused model from rambling. */
 const MAX_OUTPUT_TOKENS = 256;
 
 // The library is bundled at build time (reliable on Vercel, where /public is not on the function's disk).
@@ -96,7 +97,7 @@ async function callModel(
     console.info(`[voice-command] ${model} ${kind} answered in ${Date.now() - startedAt} ms`);
     return result;
   } catch (err) {
-    if (!cancel.aborted) console.warn(`[voice-command] ${model} ${timedOut ? "timed out" : "failed"} after ${Date.now() - startedAt} ms`);
+    if (!cancel.aborted) console.warn(`[voice-command] ${model} ${timedOut ? "timed out" : `failed (${statusOf(err)})`} after ${Date.now() - startedAt} ms`);
     throw timedOut ? new AttemptTimeout(`${model} timed out`) : err;
   } finally {
     clearTimeout(timer);
@@ -152,6 +153,18 @@ function isAudioMime(value: unknown): value is VoiceAudioMimeType {
   return typeof value === "string" && (VOICE_AUDIO_MIME_TYPES as readonly string[]).includes(value);
 }
 
+const MAX_CONTEXT_LAYERS = 60;
+const MAX_LAYER_TITLE_CHARS = 80;
+
+function parseLayer(raw: unknown): VoiceMasterLayer[] {
+  if (!isRecord(raw)) return [];
+  const { index, title, kind, timestampSec, endSec } = raw;
+  const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (typeof index !== "number" || !Number.isInteger(index) || index < 1) return [];
+  if (typeof title !== "string" || (kind !== "sample" && kind !== "drums") || !isTime(timestampSec) || !isTime(endSec)) return [];
+  return [{ index, title: title.slice(0, MAX_LAYER_TITLE_CHARS), kind, timestampSec, endSec }];
+}
+
 function parseContext(raw: unknown): VoiceStudioContext | undefined {
   if (!isRecord(raw)) return undefined;
   const str = (v: unknown) => (typeof v === "string" && v.length <= 200 ? v : null);
@@ -161,7 +174,9 @@ function parseContext(raw: unknown): VoiceStudioContext | undefined {
     currentTrackBpm: num(raw.currentTrackBpm),
     currentStartSec: num(raw.currentStartSec),
     currentPitchSemitones: num(raw.currentPitchSemitones) ?? 0,
-    currentDrumLoopId: str(raw.currentDrumLoopId),
+    currentDrumId: library.drumLoops.find((d) => d.id === raw.currentDrumId)?.id ?? null,
+    currentTransitionId: TRANSITION_IDS.find((id) => id === raw.currentTransitionId) ?? "crossfade",
+    masterLayers: Array.isArray(raw.masterLayers) ? raw.masterLayers.slice(0, MAX_CONTEXT_LAYERS).flatMap(parseLayer) : [],
   };
 }
 
@@ -211,11 +226,14 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = parseRequest(body);
   if (typeof parsed === "string") return reply({ ok: false, error: parsed }, 400);
 
-  // The live studio state is deliberately NOT sent to Gemini: it made the model echo current settings
-  // into fields the user never mentioned. Relative pitch is resolved server-side from `context` instead.
+  // Gemini sees the selected pads and the Master Track layers. The rest of the state (track, position,
+  // pitch) is deliberately left out: it made the model echo current settings into fields the user never
+  // mentioned. Relative pitch is resolved server-side from `context` instead.
+  const state: Part[] = parsed.context ? [{ text: describeStudioState(parsed.context) }] : [];
   const parts: Part[] =
     parsed.kind === "audio"
       ? [
+          ...state,
           {
             text:
               "The audio is the spoken command: transcribe it, then parse it. It may start with the wake " +
@@ -227,6 +245,7 @@ export async function POST(request: Request): Promise<Response> {
           { inlineData: { mimeType: parsed.mimeType, data: parsed.audioBase64 } },
         ]
       : [
+          ...state,
           {
             // The raw speech is a few extra input tokens (no measurable latency) and lets Gemini
             // overrule a wrong on-device correction.
@@ -268,7 +287,7 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const geminiReply = parseGeminiStudioReply(json, library, parsed.context?.currentPitchSemitones ?? 0);
-    const action = toStudioAction(geminiReply);
+    const { action } = geminiReply;
     const transcript = parsed.kind === "text" ? parsed.text : geminiReply.transcript;
     const message =
       isEmptyStudioAction(action) && !geminiReply.missingTrackName

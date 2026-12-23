@@ -42,7 +42,7 @@ export function snapOffset(
   { reachSec, beatSec, pinSec }: SnapOptions,
 ): number {
   const targets = pinSec === null ? [0] : [0, pinSec];
-  for (const other of layers) if (other.id !== id) targets.push(other.timelineStartSec, layerEnd(other));
+  for (const other of layers) if (other.id !== id) targets.push(other.masterOffsetSec, layerEnd(other));
   let best: number | null = null;
   for (const edge of edges) {
     for (const target of targets) {

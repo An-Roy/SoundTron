@@ -7,14 +7,15 @@ import type {
   LoadedTrack,
   LoopRegion,
   MasterLayer,
-  SnippetTransition,
   StudioSnapshot,
+  TransitionId,
   WaveformData,
 } from "@/types/audio";
 import { computeDrumRate, fetchLibrary, findDrumLoopByTag, rankDrumLoops } from "./library";
 import { MasterTrack } from "./master-track";
 import { computePeaks } from "./peaks";
 import { clamp } from "./time";
+import { playsOnPast, TRANSITIONS } from "./transitions";
 
 export type ToneModule = typeof ToneNS;
 type Transport = ReturnType<ToneModule["getTransport"]>;
@@ -37,6 +38,19 @@ const ACCEPTED_EXTENSIONS = [".mp3", ".wav"];
 const ACCEPTED_MIME = new Set(["audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"]);
 
 type Listener = () => void;
+
+/** Where a drum loop goes on the Master Track, when it should not simply follow on. */
+interface DrumPlacement {
+  startSec: number;
+  /** Left out: up to the next drum layer or the end of the song. */
+  clipSec?: number;
+}
+
+/** What came of asking for a transition between two layers. */
+export type TransitionOutcome =
+  /** `note` says when part of it cannot be heard as asked. */
+  | { ok: true; from: MasterLayer; to: MasterLayer; note: string | null }
+  | { ok: false; reason: string };
 
 interface LoadTrackOptions {
   /** Place the grab region at this time once loaded. */
@@ -147,10 +161,13 @@ export class AudioEngine {
       pitchSemitones: 0,
       drumStatus: "idle",
       drumLoop: null,
+      selectedDrumId: null,
       drumRate: 1,
       drumTargetBpm: null,
       deckMode: "source",
       master: this.masterTrack.getState(),
+      selectedTransitionId: "crossfade",
+      transitionBars: 1,
       isPlaying: false,
       trackVolumeDb: 0,
       drumVolumeDb: -4,
@@ -535,8 +552,63 @@ export class AudioEngine {
     this.masterTrack.trimDrumsStart(id, startSec);
   }
 
-  setMasterTransition(id: string, transition: SnippetTransition): void {
-    this.masterTrack.setLayerTransition(id, transition);
+  // Transitions. Selecting a pad only arms it; the methods below put it on the Master Track.
+
+  selectTransition(id: TransitionId): void {
+    this.update({ selectedTransitionId: id });
+  }
+
+  /** Step to the next / previous transition pad. */
+  cycleTransition(direction: 1 | -1): void {
+    const index = TRANSITIONS.findIndex((t) => t.id === this.snapshot.selectedTransitionId);
+    this.selectTransition(TRANSITIONS[(index + direction + TRANSITIONS.length) % TRANSITIONS.length].id);
+  }
+
+  /** Length of new transitions. Also changes the one into the active layer, if it has one. */
+  setTransitionBars(bars: number): void {
+    if (!Number.isFinite(bars) || bars <= 0) return;
+    this.update({ transitionBars: bars });
+    const { masterTransitions, selectedLayerId } = this.snapshot.master;
+    const current = masterTransitions.find((t) => t.toLayerId === selectedLayerId);
+    if (current) {
+      this.masterTrack.setTransition(current.toLayerId, current.type, this.transitionSec(), current.fromLayerId ?? undefined);
+    }
+  }
+
+  /** Select a transition and, with a layer active on the Master Track, make it the way that layer comes in. */
+  applyTransition(id: TransitionId): void {
+    this.selectTransition(id);
+    const { selectedLayerId } = this.snapshot.master;
+    if (selectedLayerId !== null) this.masterTrack.setTransition(selectedLayerId, id, this.transitionSec());
+  }
+
+  /**
+   * Put a transition between two layers, numbered from 1 as on screen. Their order does not matter: the
+   * one that starts first hands over to the other. Without `id` it is the selected transition; "cut"
+   * takes the current one away.
+   */
+  addTransitionBetween(indexA: number, indexB: number, id: TransitionId = this.snapshot.selectedTransitionId): TransitionOutcome {
+    const { layers } = this.snapshot.master;
+    const a = layers[indexA - 1];
+    const b = layers[indexB - 1];
+    if (!a || !b) {
+      const missing = a ? indexB : indexA;
+      const count = layers.length === 1 ? "1 layer" : `${layers.length} layers`;
+      return { ok: false, reason: `There is no snippet ${missing}: the Master Track has ${layers.length === 0 ? "no layers yet" : count}` };
+    }
+    if (a === b) return { ok: false, reason: "A transition needs two different snippets" };
+    if (a.masterOffsetSec === b.masterOffsetSec) {
+      return { ok: false, reason: `${a.trackTitle} and ${b.trackTitle} start together, so there is no change-over between them` };
+    }
+    const [from, to] = a.masterOffsetSec < b.masterOffsetSec ? [a, b] : [b, a];
+    this.selectTransition(id);
+    this.masterTrack.setTransition(to.id, id, this.transitionSec(), from.id);
+    const stacked = id !== "cut" && id !== "riser" && playsOnPast(from, to);
+    return { ok: true, from, to, note: stacked ? `${from.trackTitle} plays on underneath, so it does not stop there` : null };
+  }
+
+  private transitionSec(): number {
+    return (this.snapshot.transitionBars * 240) / (this.snapshot.master.bpm ?? 120);
   }
 
   /** Let the Master Track play on while the source deck is browsed, loaded and previewed. */
@@ -580,9 +652,10 @@ export class AudioEngine {
 
   /**
    * Put a drum loop on the Master Track as its own layer, behind the samples. The live drum loop is
-   * switched off, so the beat is not heard twice. Returns the new layer, or null if it could not load.
+   * switched off, so the beat is not heard twice; its pad stays selected. Without a placement it follows
+   * on from the drums already there. Returns the new layer, or null if it could not load.
    */
-  async addDrumsToMaster(loopId: string): Promise<MasterLayer | null> {
+  async addDrumsToMaster(loopId: string, placement?: DrumPlacement): Promise<MasterLayer | null> {
     const loop = this.snapshot.library?.drumLoops.find((l) => l.id === loopId);
     if (!loop) {
       this.update({ error: `Drum loop "${loopId}" is not in library.json` });
@@ -591,13 +664,12 @@ export class AudioEngine {
     try {
       const buffer = await this.getDrumBuffer(loop);
       if (this.disposed) return null;
-      const layer = this.masterTrack.addDrums({
-        id: `layer-${++this.layerCounter}`,
-        loop,
-        buffer,
-        volumeDb: this.snapshot.drumVolumeDb,
-      });
-      await this.setDrumLoop(null);
+      const source = { id: `layer-${++this.layerCounter}`, loop, buffer, volumeDb: this.snapshot.drumVolumeDb };
+      const layer = placement
+        ? this.masterTrack.addDrumsAt(source, placement.startSec, placement.clipSec)
+        : this.masterTrack.addDrums(source);
+      this.silenceDrums();
+      this.update({ selectedDrumId: loopId });
       return layer;
     } catch (err) {
       if (!this.disposed) this.update({ error: errorMessage(err, `Could not add drum loop "${loop.name}"`) });
@@ -690,14 +762,12 @@ export class AudioEngine {
 
   /** Select a drum loop by id, or pass null to mute the drum layer. */
   async setDrumLoop(loopId: string | null): Promise<boolean> {
-    const token = ++this.drumLoadToken;
     if (loopId === null) {
-      this.drumBuffer = null;
-      this.drumPlayer.stop();
-      this.update({ drumLoop: null, drumStatus: "idle" });
-      this.matchDrumTempo();
+      this.silenceDrums();
+      this.update({ selectedDrumId: null });
       return true;
     }
+    const token = ++this.drumLoadToken;
     const loop = this.snapshot.library?.drumLoops.find((l) => l.id === loopId);
     if (!loop) {
       this.update({ error: `Drum loop "${loopId}" is not in library.json` });
@@ -709,7 +779,7 @@ export class AudioEngine {
       if (this.disposed || token !== this.drumLoadToken) return false;
       this.drumBuffer = buffer;
       this.drumPlayer.buffer = new this.tone.ToneAudioBuffer(buffer);
-      this.update({ drumLoop: loop, drumStatus: "ready" });
+      this.update({ drumLoop: loop, selectedDrumId: loop.id, drumStatus: "ready" });
       this.matchDrumTempo();
       // Bring the new loop in on the grid at the current playhead.
       if (this.snapshot.master.isPlaying) this.realignDrums();
@@ -720,6 +790,15 @@ export class AudioEngine {
       this.update({ drumStatus: "error", error: errorMessage(err, `Could not load drum loop "${loop.name}"`) });
       return false;
     }
+  }
+
+  /** Turn the live drum layer off. */
+  private silenceDrums(): void {
+    this.drumLoadToken += 1; // a loop still loading must not come in later
+    this.drumBuffer = null;
+    this.drumPlayer.stop();
+    this.update({ drumLoop: null, drumStatus: "idle" });
+    this.matchDrumTempo();
   }
 
   /** Pick the most tempo-compatible loop with this tag. */
@@ -742,7 +821,7 @@ export class AudioEngine {
   async cycleDrumLoop(direction: 1 | -1): Promise<boolean> {
     const ranked = this.getCompatibleDrumLoops();
     if (ranked.length === 0) return false;
-    const currentIndex = ranked.findIndex((l) => l.id === this.snapshot.drumLoop?.id);
+    const currentIndex = ranked.findIndex((l) => l.id === this.snapshot.selectedDrumId);
     const nextIndex =
       currentIndex === -1
         ? direction === 1
