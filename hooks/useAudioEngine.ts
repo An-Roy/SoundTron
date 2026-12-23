@@ -1,14 +1,20 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { AudioEngine, type ToneModule } from "@/lib/audio/audio-engine";
-import type { StudioSnapshot } from "@/types/audio";
+import type { MasterLayer, StudioSnapshot } from "@/types/audio";
 
 interface UseAudioEngineResult {
   /** Null for the moment it takes to load Tone.js. */
   engine: AudioEngine | null;
   /** Set only when the audio library itself could not be loaded. */
   loadError: string | null;
+  /**
+   * Snaps the current grab window and pitch onto the Master Track. Takes no arguments and never
+   * changes identity while the engine lives, so a gesture handler can call it directly.
+   * Returns the new layer, or null when there was nothing to grab.
+   */
+  grabCurrentSampleToMaster: () => MasterLayer | null;
 }
 
 /** Between them these cover mouse, touch (where only the release counts as a gesture) and keyboard. */
@@ -63,7 +69,9 @@ export function useAudioEngine(): UseAudioEngineResult {
     };
   }, []);
 
-  return { engine, loadError };
+  const grabCurrentSampleToMaster = useCallback(() => engine?.grabCurrentSampleToMaster() ?? null, [engine]);
+
+  return { engine, loadError, grabCurrentSampleToMaster };
 }
 
 const noopSubscribe = () => () => {};

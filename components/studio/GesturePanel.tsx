@@ -65,6 +65,7 @@ function pillText(label: GestureLabel, snapshot: StudioSnapshot): string {
     case "PALM HOLD":
       return "Hold still";
     case "PALM":
+      if (snapshot.deckMode === "master") return snapshot.master.isPlaying ? "Master playing" : "Master paused";
       return snapshot.isPlaying ? "Playing" : "Paused";
     default:
       return "";

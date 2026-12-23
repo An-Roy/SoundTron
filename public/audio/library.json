@@ -62,6 +62,70 @@
       "bpm": 140,
       "bars": 2,
       "tags": ["trap", "808", "hi-hat"]
+    },
+    {
+      "id": "midnight-trap-140",
+      "name": "Midnight Trap",
+      "src": "/audio/drums/midnight-trap-140.wav",
+      "bpm": 140,
+      "bars": 4,
+      "tags": ["trap", "dark", "808", "hi-hat"]
+    },
+    {
+      "id": "cathedral-trap-130",
+      "name": "Cathedral Trap",
+      "src": "/audio/drums/cathedral-trap-130.wav",
+      "bpm": 130,
+      "bars": 4,
+      "tags": ["trap", "dark", "808"]
+    },
+    {
+      "id": "astro-bounce-150",
+      "name": "Astro Bounce",
+      "src": "/audio/drums/astro-bounce-150.wav",
+      "bpm": 150,
+      "bars": 4,
+      "tags": ["trap", "psychedelic", "808", "hi-hat"]
+    },
+    {
+      "id": "rodeo-drift-78",
+      "name": "Rodeo Drift",
+      "src": "/audio/drums/rodeo-drift-78.wav",
+      "bpm": 78,
+      "bars": 2,
+      "tags": ["trap", "psychedelic", "dusty"]
+    },
+    {
+      "id": "soul-knock-86",
+      "name": "Soul Knock",
+      "src": "/audio/drums/soul-knock-86.wav",
+      "bpm": 86,
+      "bars": 4,
+      "tags": ["soul", "hip-hop", "punchy"]
+    },
+    {
+      "id": "stadium-stomp-98",
+      "name": "Stadium Stomp",
+      "src": "/audio/drums/stadium-stomp-98.wav",
+      "bpm": 98,
+      "bars": 4,
+      "tags": ["stomp", "hip-hop", "punchy"]
+    },
+    {
+      "id": "late-night-rnb-68",
+      "name": "Late Night R&B",
+      "src": "/audio/drums/late-night-rnb-68.wav",
+      "bpm": 68,
+      "bars": 2,
+      "tags": ["rnb", "chill"]
+    },
+    {
+      "id": "island-bounce-104",
+      "name": "Island Bounce",
+      "src": "/audio/drums/island-bounce-104.wav",
+      "bpm": 104,
+      "bars": 4,
+      "tags": ["rnb", "dance"]
     }
   ]
 }

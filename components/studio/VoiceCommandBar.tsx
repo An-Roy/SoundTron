@@ -152,18 +152,20 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
           return;
         }
 
-        const wasPlaying = engine.getSnapshot().isPlaying;
+        const before = engine.getSnapshot();
+        // Loading a track stops the Master Track unless it is kept on; either way the sound carries on.
+        const wasPlaying = before.isPlaying || (before.master.isPlaying && !before.master.keepPlaying);
         const result = await applyStudioAction(engine, data.action);
         // Transport words ("play", "stop") are not part of StudioAction: handle them here.
         const said = `${payload.kind === "text" ? payload.text : ""} ${data.transcript ?? ""}`;
         const transport = transportIntent(said);
         let transportDone: "Playing" | "Stopped" | null = null;
         if (transport === "stop") {
-          engine.pause();
+          engine.pauseAll();
           transportDone = "Stopped";
         } else if (transport === "play" || (wasPlaying && result.applied.includes("trackId"))) {
           if (engine.getSnapshot().track) {
-            engine.play();
+            engine.playSelectedDeck();
             if (transport === "play") transportDone = "Playing";
           } else if (transport === "play") {
             result.warnings.push("Nothing is loaded to play yet");
@@ -228,10 +230,10 @@ export function VoiceCommandBar({ engine, snapshot, children }: VoiceCommandBarP
       const intent = pureTransport(said);
       if (!intent) return false;
       if (intent === "stop") {
-        engine.pause();
+        engine.pauseAll();
         setStatus({ tone: "ok", text: "Stopped" });
       } else if (engine.getSnapshot().track) {
-        engine.play();
+        engine.playSelectedDeck();
         setStatus({ tone: "ok", text: "Playing" });
       } else {
         setStatus({ tone: "warn", text: "Nothing is loaded to play yet" });

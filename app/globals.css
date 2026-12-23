@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-/* Small laptop windows: tighten the racks so the crate and pads keep a useful height. */
-@custom-variant short (@media (min-width: 1024px) and (max-height: 760px));
+/* Small laptop windows: tighten the racks so the crate, pads and transitions keep a useful height. */
+@custom-variant short (@media (min-width: 1024px) and (max-height: 820px));
 
 :root {
   color-scheme: light;
@@ -29,6 +29,24 @@
   --animate-platter: platter 1.8s linear infinite;
   --animate-platter-slow: platter 14s linear infinite;
 
+  --animate-grab-flash: grab-flash 1100ms ease-out;
+  --animate-layer-in: layer-in 900ms ease-out;
+
+  @keyframes grab-flash {
+    0%,
+    65% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes layer-in {
+    0%,
+    30% {
+      background-color: rgb(158 58 77 / 0.45);
+    }
+  }
   @keyframes pill-in {
     from {
       opacity: 0;

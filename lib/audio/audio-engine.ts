@@ -1,14 +1,18 @@
 import type * as ToneNS from "tone";
 import type {
   AudioLibrary,
+  DeckMode,
   DrumLoop,
   DrumTag,
   LoadedTrack,
   LoopRegion,
+  MasterLayer,
+  SnippetTransition,
   StudioSnapshot,
   WaveformData,
 } from "@/types/audio";
 import { computeDrumRate, fetchLibrary, findDrumLoopByTag, rankDrumLoops } from "./library";
+import { MasterTrack } from "./master-track";
 import { computePeaks } from "./peaks";
 import { clamp } from "./time";
 
@@ -44,13 +48,16 @@ interface LoadTrackOptions {
  *
  * Signal graph:
  *   mainPlayer ─▶ pitchShift ─▶ trackVolume ─┐
- *                                            ├─▶ limiter ─▶ destination
- *   drumPlayer ─────────────────▶ drumVolume ─┘
+ *   drumPlayer ─────────────────▶ drumVolume ─┼─▶ limiter ─▶ destination
+ *   masterTrack (see master-track.ts) ────────┘
  *
- * Timing: Tone's Transport is the master clock and loops over [0, regionLength).
+ * Source deck timing: Tone's Transport is its clock and loops over [0, regionLength).
  * Transport time 0 maps to `region.startSec` in the track. On every transport
  * start / loop-start the engine starts both players at the same AudioContext
  * time, so the drum loop is phase-locked to the grab region's downbeat.
+ *
+ * The Master Track runs on its own timeline, so it can keep playing while the source deck is scrubbed or
+ * reloaded. There is one drum loop: it follows the Master Track while that plays, else the source deck.
  *
  * Wavesurfer is used only as a visual (it is fed pre-computed peaks and never plays audio).
  *
@@ -67,8 +74,12 @@ export class AudioEngine {
   private readonly drumPlayer: ToneNS.Player;
   private readonly drumVolume: ToneNS.Volume;
   private readonly limiter: ToneNS.Limiter;
+  private readonly masterTrack: MasterTrack;
 
   private mainBuffer: AudioBuffer | null = null;
+  /** Gives a grabbed layer a URL for the loaded track. Uploads get a fresh object URL, owned by the layer. */
+  private createSourceUrl: (() => string) | null = null;
+  private layerCounter = 0;
   private drumBuffer: AudioBuffer | null = null;
   private readonly drumBufferCache = new Map<string, AudioBuffer>();
 
@@ -103,6 +114,17 @@ export class AudioEngine {
     this.mainPlayer = new tone.Player({ fadeIn: FADE_SEC, fadeOut: FADE_SEC }).connect(this.pitchShift);
     this.drumPlayer = new tone.Player({ loop: true, fadeIn: FADE_SEC, fadeOut: FADE_SEC }).connect(this.drumVolume);
 
+    this.masterTrack = new MasterTrack({
+      tone,
+      output: this.limiter,
+      onChange: (master) => this.update({ master }),
+      onLoop: (time) => this.startDrums(time, 0),
+      onEnding: (time) => {
+        this.drumPlayer.stop(time);
+      },
+      onFinished: () => this.releaseDrums(),
+    });
+
     this.transport.stop();
     this.transport.cancel(0);
     this.transport.loop = true;
@@ -126,6 +148,9 @@ export class AudioEngine {
       drumStatus: "idle",
       drumLoop: null,
       drumRate: 1,
+      drumTargetBpm: null,
+      deckMode: "source",
+      master: this.masterTrack.getState(),
       isPlaying: false,
       trackVolumeDb: 0,
       drumVolumeDb: -4,
@@ -195,6 +220,7 @@ export class AudioEngine {
         return res.arrayBuffer();
       },
       { id: track.id, title: track.title, artist: track.artist, origin: "library", bpm: track.bpm },
+      () => track.src,
       options,
     );
   }
@@ -215,6 +241,7 @@ export class AudioEngine {
         origin: "upload",
         bpm: null,
       },
+      () => URL.createObjectURL(file),
       options,
     );
   }
@@ -222,10 +249,12 @@ export class AudioEngine {
   private async loadTrack(
     getData: () => Promise<ArrayBuffer>,
     meta: Omit<LoadedTrack, "durationSec">,
+    createSourceUrl: () => string,
     options: LoadTrackOptions,
   ): Promise<boolean> {
     const token = ++this.trackLoadToken;
     this.stop();
+    this.leaveMasterDeck();
     this.update({ trackStatus: "loading", error: null });
 
     try {
@@ -235,6 +264,7 @@ export class AudioEngine {
       if (this.isStale(token)) return false;
 
       this.mainBuffer = decoded;
+      this.createSourceUrl = createSourceUrl;
       this.mainPlayer.buffer = new this.tone.ToneAudioBuffer(decoded);
 
       const track: LoadedTrack = { ...meta, durationSec: decoded.duration };
@@ -245,11 +275,10 @@ export class AudioEngine {
       const desiredStart = options.startSec ?? REGION_DEFAULT.startSec;
       const desiredLength = this.snapshot.region.endSec - this.snapshot.region.startSec;
       const region = this.normalizeRegion(desiredStart, desiredStart + desiredLength, track, this.snapshot.snapToBars);
-      const drumRate = this.snapshot.drumLoop ? computeDrumRate(track.bpm, this.snapshot.drumLoop.bpm) : 1;
-      this.applyDrumRate(drumRate);
       this.transport.loopEnd = region.endSec - region.startSec;
 
-      this.update({ trackStatus: "ready", track, trackLoadId: loadId, region, drumRate });
+      this.update({ trackStatus: "ready", track, trackLoadId: loadId, region });
+      this.matchDrumTempo();
       return true;
     } catch (err) {
       if (this.isStale(token)) return false;
@@ -264,22 +293,22 @@ export class AudioEngine {
 
   /** Set (or clear) the BPM of the current track, e.g. for dropped files. */
   setTrackBpm(bpm: number | null): void {
-    const { track, drumLoop } = this.snapshot;
+    const { track } = this.snapshot;
     if (!track) return;
     const safeBpm = bpm !== null && Number.isFinite(bpm) && bpm >= 40 && bpm <= 240 ? bpm : null;
-    const nextTrack: LoadedTrack = { ...track, bpm: safeBpm };
-    const drumRate = drumLoop ? computeDrumRate(safeBpm, drumLoop.bpm) : 1;
-    this.applyDrumRate(drumRate);
-    this.update({ track: nextTrack, drumRate });
+    this.update({ track: { ...track, bpm: safeBpm } });
+    this.matchDrumTempo();
     this.setRegion(this.snapshot.region.startSec, this.snapshot.region.endSec);
   }
 
   // ---------------------------------------------------------------------------
-  // Transport
+  // Source deck transport
   // ---------------------------------------------------------------------------
 
+  /** Play the source deck. The Master Track stops first unless it is set to keep playing. */
   play(): void {
     if (!this.mainBuffer || this.snapshot.isPlaying) return;
+    this.leaveMasterDeck();
     // Explicit offset: resumes from the paused position, or from wherever seek() parked the playhead.
     this.transport.start(this.tone.now() + LOOKAHEAD_SEC, this.transport.seconds);
     this.update({ isPlaying: true });
@@ -291,7 +320,7 @@ export class AudioEngine {
     this.update({ isPlaying: false });
   }
 
-  togglePlay(): void {
+  toggleSource(): void {
     if (this.snapshot.isPlaying) this.pause();
     else this.play();
   }
@@ -381,17 +410,253 @@ export class AudioEngine {
     if (this.mainBuffer && length - pos > 0.005) {
       this.mainPlayer.start(time, region.startSec + pos, length - pos);
     }
-    if (this.drumBuffer && this.snapshot.drumLoop) {
-      const bufferOffset = (pos * this.snapshot.drumRate) % this.drumBuffer.duration;
-      this.drumPlayer.start(time, bufferOffset);
-    }
+    if (!this.snapshot.master.isPlaying) this.startDrums(time, pos);
+  }
+
+  /** Start the drum loop `offsetSec` after the downbeat of whichever deck it follows. */
+  private startDrums(time: number, offsetSec: number): void {
+    if (!this.drumBuffer || !this.snapshot.drumLoop) return;
+    this.drumPlayer.start(time, (offsetSec * this.snapshot.drumRate) % this.drumBuffer.duration);
   }
 
   private stopVoices(time: number): void {
     // Unconditional: a voice may be scheduled to start inside the look-ahead window,
     // in which case `state` still reads "stopped" but it must be cancelled.
     this.mainPlayer.stop(time);
-    this.drumPlayer.stop(time);
+    if (!this.snapshot.master.isPlaying) this.drumPlayer.stop(time);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Decks + Master Track
+  // ---------------------------------------------------------------------------
+
+  /** Play / stop whichever deck is selected (space bar, open palm). */
+  togglePlay(): void {
+    if (this.snapshot.deckMode === "source") this.toggleSource();
+    else this.toggleMaster();
+  }
+
+  /** Play whichever deck is selected (voice "play"). */
+  playSelectedDeck(): void {
+    if (this.snapshot.deckMode === "source") this.play();
+    else this.playMaster();
+  }
+
+  /** Silence both decks (voice "stop"). */
+  pauseAll(): void {
+    this.pause();
+    this.pauseMaster();
+  }
+
+  /** Select a deck. If the other deck was playing, playback carries over to this one. */
+  setDeckMode(mode: DeckMode): void {
+    const { deckMode, master, isPlaying } = this.snapshot;
+    if (mode === deckMode) return;
+    if (mode === "master") {
+      if (isPlaying && master.layers.length > 0) {
+        this.playMaster();
+        return;
+      }
+      this.pause();
+      this.update({ deckMode: "master" });
+      return;
+    }
+    const carryOver = master.isPlaying && !master.keepPlaying;
+    this.leaveMasterDeck();
+    if (carryOver) this.play();
+  }
+
+  /** Play the arrangement from the pin, with the drum loop. Selects the Master deck and pauses the source deck. */
+  playMaster(): void {
+    if (this.snapshot.master.layers.length === 0) return;
+    this.pause();
+    this.update({ deckMode: "master" });
+    const cue = this.masterTrack.start();
+    if (!cue) return;
+    this.matchDrumTempo();
+    this.startDrums(cue.time, cue.offsetSec);
+  }
+
+  /** Stop where the pin is. */
+  pauseMaster(): void {
+    if (!this.snapshot.master.isPlaying) return;
+    this.masterTrack.pause();
+    this.releaseDrums();
+  }
+
+  /** Stop and send the pin back to the start. */
+  stopMaster(): void {
+    this.pauseMaster();
+    this.masterTrack.seek(0);
+  }
+
+  toggleMaster(): void {
+    if (this.snapshot.master.isPlaying) this.pauseMaster();
+    else this.playMaster();
+  }
+
+  /** Move the pin to a moment of the arrangement. */
+  seekMaster(positionSec: number): void {
+    this.masterTrack.seek(positionSec);
+    if (this.snapshot.master.isPlaying) this.realignDrums();
+  }
+
+  /** Pin position in arrangement seconds. Cheap; safe to call every animation frame. */
+  getMasterPositionSec(): number {
+    return this.masterTrack.getPositionSec();
+  }
+
+  getMasterLayerPeaks(id: string): Float32Array | null {
+    return this.masterTrack.getPeaks(id);
+  }
+
+  setMasterLoop(loop: boolean): void {
+    this.masterTrack.setLoop(loop);
+  }
+
+  selectMasterLayer(id: string): void {
+    this.masterTrack.selectLayer(id);
+  }
+
+  /** Step the selection down (1) or up (-1) through the layers. For the Mark 2C point up / down gesture. */
+  cycleMasterLayer(direction: 1 | -1): void {
+    this.masterTrack.cycleSelectedLayer(direction);
+  }
+
+  moveMasterLayer(id: string, startSec: number): void {
+    this.masterTrack.moveLayer(id, startSec);
+  }
+
+  trimMasterLayer(id: string, clipSec: number): void {
+    this.masterTrack.trimLayer(id, clipSec);
+  }
+
+  trimMasterDrumsStart(id: string, startSec: number): void {
+    this.masterTrack.trimDrumsStart(id, startSec);
+  }
+
+  setMasterTransition(id: string, transition: SnippetTransition): void {
+    this.masterTrack.setLayerTransition(id, transition);
+  }
+
+  /** Let the Master Track play on while the source deck is browsed, loaded and previewed. */
+  setMasterKeepPlaying(keep: boolean): void {
+    this.masterTrack.setKeepPlaying(keep);
+    if (!keep && this.snapshot.deckMode === "source") this.pauseMaster();
+  }
+
+  /**
+   * Snap the current grab window, at the current pitch, onto the end of the Master Track as a new layer.
+   * Synchronous and self-contained, so a button or a gesture can call it directly.
+   * Returns the new layer, or null (with a user-facing error) when nothing can be grabbed.
+   */
+  grabCurrentSampleToMaster(): MasterLayer | null {
+    const { track, trackStatus, region, pitchSemitones } = this.snapshot;
+    if (!track || !this.mainBuffer || !this.createSourceUrl || trackStatus === "loading") {
+      this.update({ error: trackStatus === "loading" ? "Wait for the track to load, then grab" : "Load a track before grabbing a sample" });
+      return null;
+    }
+    const sample = {
+      id: `layer-${++this.layerCounter}`,
+      trackId: track.id,
+      trackTitle: track.title,
+      sourceUrl: this.createSourceUrl(),
+      startTimeSec: region.startSec,
+      durationSec: region.endSec - region.startSec,
+      pitchSemitones,
+      volumeDb: 0,
+      muted: false,
+    };
+    try {
+      const layer = this.masterTrack.addLayer({ sample, buffer: this.mainBuffer, bpm: track.bpm });
+      this.followMasterTempo();
+      return layer;
+    } catch (err) {
+      if (sample.sourceUrl.startsWith("blob:")) URL.revokeObjectURL(sample.sourceUrl);
+      this.update({ error: errorMessage(err, "Could not grab that sample") });
+      return null;
+    }
+  }
+
+  /**
+   * Put a drum loop on the Master Track as its own layer, behind the samples. The live drum loop is
+   * switched off, so the beat is not heard twice. Returns the new layer, or null if it could not load.
+   */
+  async addDrumsToMaster(loopId: string): Promise<MasterLayer | null> {
+    const loop = this.snapshot.library?.drumLoops.find((l) => l.id === loopId);
+    if (!loop) {
+      this.update({ error: `Drum loop "${loopId}" is not in library.json` });
+      return null;
+    }
+    try {
+      const buffer = await this.getDrumBuffer(loop);
+      if (this.disposed) return null;
+      const layer = this.masterTrack.addDrums({
+        id: `layer-${++this.layerCounter}`,
+        loop,
+        buffer,
+        volumeDb: this.snapshot.drumVolumeDb,
+      });
+      await this.setDrumLoop(null);
+      return layer;
+    } catch (err) {
+      if (!this.disposed) this.update({ error: errorMessage(err, `Could not add drum loop "${loop.name}"`) });
+      return null;
+    }
+  }
+
+  removeMasterLayer(id: string): void {
+    if (this.snapshot.master.layers.length === 1 && this.snapshot.master.layers[0].id === id) {
+      this.clearMaster();
+      return;
+    }
+    this.masterTrack.removeLayer(id);
+    this.followMasterTempo();
+  }
+
+  clearMaster(): void {
+    // Clear first: layers that are still sounding fade out before their nodes are disposed.
+    this.masterTrack.clear();
+    this.stopMaster();
+    this.update({ deckMode: "source" });
+  }
+
+  setMasterLayerVolume(id: string, db: number): void {
+    this.masterTrack.setLayerVolume(id, db);
+  }
+
+  setMasterLayerMuted(id: string, muted: boolean): void {
+    this.masterTrack.setLayerMuted(id, muted);
+  }
+
+  /** Select the source deck, stopping the Master Track unless it is set to keep playing. */
+  private leaveMasterDeck(): void {
+    if (!this.snapshot.master.keepPlaying) this.pauseMaster();
+    if (this.snapshot.deckMode !== "source") this.update({ deckMode: "source" });
+  }
+
+  /** The Master Track let go of the drum loop: hand it back to the source deck, or stop it. */
+  private releaseDrums(): void {
+    this.matchDrumTempo();
+    this.realignDrums();
+  }
+
+  /** Adding or removing a layer can change the Master tempo: re-match running drums if it did. */
+  private followMasterTempo(): void {
+    if (this.snapshot.master.isPlaying && this.matchDrumTempo()) this.realignDrums();
+  }
+
+  /** Put the drum loop in phase with the deck it follows now, or stop it if that deck is not playing. */
+  private realignDrums(): void {
+    if (this.snapshot.master.isPlaying) {
+      const cue = this.masterTrack.getCue();
+      this.startDrums(cue.time, cue.offsetSec);
+    } else if (this.snapshot.isPlaying) {
+      const time = this.tone.now() + LOOKAHEAD_SEC;
+      this.startDrums(time, this.transport.getSecondsAtTime(time));
+    } else {
+      this.drumPlayer.stop(this.tone.now());
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -429,7 +694,8 @@ export class AudioEngine {
     if (loopId === null) {
       this.drumBuffer = null;
       this.drumPlayer.stop();
-      this.update({ drumLoop: null, drumStatus: "idle", drumRate: 1 });
+      this.update({ drumLoop: null, drumStatus: "idle" });
+      this.matchDrumTempo();
       return true;
     }
     const loop = this.snapshot.library?.drumLoops.find((l) => l.id === loopId);
@@ -443,11 +709,11 @@ export class AudioEngine {
       if (this.disposed || token !== this.drumLoadToken) return false;
       this.drumBuffer = buffer;
       this.drumPlayer.buffer = new this.tone.ToneAudioBuffer(buffer);
-      const drumRate = computeDrumRate(this.snapshot.track?.bpm ?? null, loop.bpm);
-      this.applyDrumRate(drumRate);
-      this.update({ drumLoop: loop, drumStatus: "ready", drumRate });
+      this.update({ drumLoop: loop, drumStatus: "ready" });
+      this.matchDrumTempo();
       // Bring the new loop in on the grid at the current playhead.
-      if (this.snapshot.isPlaying) this.restartAt(this.transport.seconds);
+      if (this.snapshot.master.isPlaying) this.realignDrums();
+      else if (this.snapshot.isPlaying) this.restartAt(this.transport.seconds);
       return true;
     } catch (err) {
       if (this.disposed || token !== this.drumLoadToken) return false;
@@ -496,8 +762,15 @@ export class AudioEngine {
     return decoded;
   }
 
-  private applyDrumRate(rate: number): void {
-    this.drumPlayer.playbackRate = rate;
+  /** Stretch the drum loop to the tempo of the deck it follows. Returns true when its rate changed. */
+  private matchDrumTempo(): boolean {
+    const { master, track, drumLoop } = this.snapshot;
+    const drumTargetBpm = master.isPlaying ? master.bpm : (track?.bpm ?? null);
+    const drumRate = drumLoop ? computeDrumRate(drumTargetBpm, drumLoop.bpm) : 1;
+    const changed = drumRate !== this.snapshot.drumRate;
+    this.drumPlayer.playbackRate = drumRate;
+    this.update({ drumTargetBpm, drumRate });
+    return changed;
   }
 
   // ---------------------------------------------------------------------------
@@ -523,6 +796,7 @@ export class AudioEngine {
     this.transport.off("stop", this.onTransportHalt);
     this.transport.loop = false;
 
+    this.masterTrack.dispose();
     this.mainPlayer.dispose();
     this.drumPlayer.dispose();
     this.pitchShift.dispose();
@@ -531,6 +805,7 @@ export class AudioEngine {
     this.limiter.dispose();
 
     this.mainBuffer = null;
+    this.createSourceUrl = null;
     this.drumBuffer = null;
     this.drumBufferCache.clear();
     this.waveform = null;

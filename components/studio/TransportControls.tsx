@@ -40,9 +40,9 @@ export function TransportControls({ engine, snapshot }: TransportControlsProps) 
         <button
           type="button"
           disabled={disabled}
-          onClick={() => engine.togglePlay()}
+          onClick={() => engine.toggleSource()}
           aria-label={isPlaying ? "Pause" : "Play loop"}
-          title={`${isPlaying ? "Pause" : "Play loop"} (space bar)`}
+          title={`${isPlaying ? "Pause" : "Play loop"}${snapshot.deckMode === "source" ? " (space bar)" : ""}`}
           data-latched={isPlaying}
           className={`keycap-oxblood flex h-12 w-16 flex-col items-center justify-center gap-1 ${KEY}`}
         >

@@ -21,6 +21,11 @@ export const DRUM_TAGS = [
   "trap",
   "808",
   "hi-hat",
+  "dark",
+  "psychedelic",
+  "soul",
+  "stomp",
+  "rnb",
 ] as const;
 
 export type DrumTag = (typeof DRUM_TAGS)[number];
@@ -84,6 +89,62 @@ export interface LoopRegion {
 
 export type EngineStatus = "idle" | "loading" | "ready" | "error";
 
+/** How a snippet takes over from the one before it on the Master Track. */
+export type TransitionPreset = "cut" | "smooth" | "filter" | "bass" | "echo" | "breath";
+
+export interface SnippetTransition {
+  preset: TransitionPreset;
+  /** Length of the blend. Kept but unused for "cut". */
+  durationSec: number;
+}
+
+/** One snippet on the Master Track: the audio it holds and where it plays. */
+export interface MasterLayer {
+  id: string;
+  /** A grabbed sample, or a drum loop. Drum loops follow the Master tempo and always repeat to fill their length. */
+  kind: "sample" | "drums";
+  /** Library id (track or drum loop), or the "upload-…" id of a dropped file. */
+  trackId: string;
+  trackTitle: string;
+  /** Library path, or an object URL for an upload (valid until the layer is removed). */
+  sourceUrl: string;
+  /** The grabbed slice, in seconds of the source track. For drums: 0, and one loop at the Master tempo. */
+  startTimeSec: number;
+  durationSec: number;
+  pitchSemitones: number;
+  volumeDb: number;
+  muted: boolean;
+  /** Where the snippet starts on the Master timeline. */
+  timelineStartSec: number;
+  /** How long it plays there: shorter than `durationSec` trims it, longer repeats it. */
+  clipSec: number;
+  transition: SnippetTransition;
+}
+
+/**
+ * Which deck the main play controls (space bar, open palm) act on.
+ * "source" auditions the loaded track; "master" plays the arrangement.
+ */
+export type DeckMode = "source" | "master";
+
+export interface MasterTrackState {
+  /** Top-to-bottom order on the timeline: samples oldest first, then drums oldest first. */
+  layers: MasterLayer[];
+  /** The snippet that transitions apply to. */
+  selectedLayerId: string | null;
+  isPlaying: boolean;
+  /** When true the Master Track plays on while the source deck is used. */
+  keepPlaying: boolean;
+  /** Tempo of the oldest sample that has one, else of the oldest drum loop. Drums are matched to it. */
+  bpm: number | null;
+  /** When true the arrangement starts over at its end; otherwise the pin returns to the start and stops. */
+  loop: boolean;
+  /** End of the last snippet. 0 when empty. */
+  durationSec: number;
+  /** Increments on every grab, so the UI can confirm it whatever triggered it. */
+  grabCount: number;
+}
+
 /** Immutable snapshot of engine state, consumed via `useSyncExternalStore`. */
 export interface StudioSnapshot {
   libraryStatus: EngineStatus;
@@ -103,9 +164,15 @@ export interface StudioSnapshot {
 
   drumStatus: EngineStatus;
   drumLoop: DrumLoop | null;
-  /** Playback-rate multiplier applied to the drum loop to match the track tempo (1 = native). */
+  /** Playback-rate multiplier applied to the drum loop to match `drumTargetBpm` (1 = native). */
   drumRate: number;
+  /** Tempo the drum loop is matched to: the Master Track's while it plays, otherwise the source track's. */
+  drumTargetBpm: number | null;
 
+  deckMode: DeckMode;
+  master: MasterTrackState;
+
+  /** Source deck playback. The Master Track has its own flag in `master.isPlaying`. */
   isPlaying: boolean;
   trackVolumeDb: number;
   drumVolumeDb: number;

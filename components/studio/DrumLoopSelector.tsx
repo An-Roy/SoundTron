@@ -23,7 +23,7 @@ export function DrumLoopSelector({ engine, snapshot }: DrumLoopSelectorProps) {
   const activeId = snapshot.drumLoop?.id ?? null;
 
   return (
-    <section aria-label="Drum pads" className="faceplate faceplate-metal flex max-h-96 min-h-44 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
+    <section aria-label="Drum pads" className="faceplate faceplate-metal flex max-h-96 min-h-44 flex-col lg:max-h-none lg:min-h-[170px] lg:flex-1">
       <header className="engraved flex items-center justify-between px-3 pb-2 pt-2">
         <h2 className={TITLE}>Drum pads</h2>
         <div className="flex gap-1.5">
@@ -50,17 +50,27 @@ export function DrumLoopSelector({ engine, snapshot }: DrumLoopSelectorProps) {
 
       <div className="well scroller m-2 grid min-h-0 flex-1 auto-rows-min grid-cols-2 gap-2 p-2">
         {loops.map((loop) => (
-          <button
-            key={loop.id}
-            type="button"
-            onClick={() => void engine.setDrumLoop(loop.id)}
-            title={loop.tags.join(", ")}
-            aria-pressed={activeId === loop.id}
-            className={PAD}
-          >
-            <span className="line-clamp-2 text-[11px] font-medium leading-tight">{loop.name}</span>
-            <span className="text-[10px] tabular-nums opacity-80">{loop.bpm} BPM</span>
-          </button>
+          <div key={loop.id} className="relative grid">
+            <button
+              type="button"
+              onClick={() => void engine.setDrumLoop(loop.id)}
+              title={`Play live: ${loop.tags.join(", ")}`}
+              aria-pressed={activeId === loop.id}
+              className={PAD}
+            >
+              <span className="line-clamp-2 text-[11px] font-medium leading-tight">{loop.name}</span>
+              <span className="text-[10px] tabular-nums opacity-80">{loop.bpm} BPM</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void engine.addDrumsToMaster(loop.id)}
+              aria-label={`Add ${loop.name} to the Master Track`}
+              title="Add this beat to the Master Track. If drums already run to the end, it takes over from the pin."
+              className={`keycap-oxblood absolute bottom-1.5 right-1.5 h-[18px] w-6 text-[13px] leading-none ${KEY}`}
+            >
+              +
+            </button>
+          </div>
         ))}
         <button type="button" onClick={() => void engine.setDrumLoop(null)} aria-pressed={activeId === null} className={PAD}>
           <span className="text-[11px] font-medium leading-tight">No drums</span>
@@ -73,10 +83,10 @@ export function DrumLoopSelector({ engine, snapshot }: DrumLoopSelectorProps) {
           {snapshot.drumStatus === "loading"
             ? "Loading loop…"
             : snapshot.drumLoop
-              ? trackBpm
-                ? `Stretched ×${snapshot.drumRate.toFixed(3)} to ${trackBpm} BPM`
+              ? snapshot.drumTargetBpm
+                ? `Stretched ×${snapshot.drumRate.toFixed(3)} to ${snapshot.drumTargetBpm} BPM`
                 : "Set the track BPM to match tempo"
-              : "Hit a pad to layer a loop"}
+              : "Pad plays live, + adds to Master"}
         </p>
         <label className="mt-1 flex items-center gap-2.5">
           <span className={LABEL}>Level</span>

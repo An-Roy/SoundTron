@@ -33,7 +33,7 @@ RULES
    pitchShift for relative wording: "pitch it down a couple steps" -> -2, "up one" / "one higher" -> 1, "drop it an octave" -> -12.
    pitchSet for absolute wording: "pitch to minus 3" -> -3, "reset" / "original key" / "normal pitch" -> 0.
    Never set both; if pitch is not mentioned both are null.
-5. drumTag: the single best tag for the drums asked for ("punchy kick"/"hard drums" -> punchy, "club"/"dance" -> house, "chill"/"dusty" -> lofi, "trap" -> trap, "808" -> 808, "breakbeat"/"break" -> breakbeat, "hip hop"/"boom bap" -> boom-bap).
+5. drumTag: the single best tag for the drums asked for ("punchy kick"/"hard drums" -> punchy, "club"/"dance" -> house, "chill"/"dusty" -> lofi, "trap" -> trap, "808" -> 808, "breakbeat"/"break" -> breakbeat, "hip hop"/"boom bap" -> boom-bap, "Metro Boomin style"/"dark trap" -> dark, "Travis Scott style" -> psychedelic, "Kanye style"/"soul sample" -> soul, "stadium"/"stomp" -> stomp, "Drake style"/"R&B"/"slow jam" -> rnb).
 6. Speech-to-text mishears words. Reinterpret sound-alikes by sentence structure: a number plus a direction-like word
    is a pitch move ("pigeon town of 2" = "pitch it down by 2"), "for tea seconds" = "40 seconds", "trapped beet" = "trap beat".
    "Command" may already be auto-corrected; "Raw speech" (when given) is what was actually heard. Use whichever makes sense.

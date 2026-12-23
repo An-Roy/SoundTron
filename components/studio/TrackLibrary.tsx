@@ -49,7 +49,7 @@ export function TrackLibrary({ engine, snapshot, crate }: TrackLibraryProps) {
   ];
 
   return (
-    <section aria-label="Track crate" className="faceplate flex max-h-80 min-h-44 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
+    <section aria-label="Track crate" className="faceplate flex max-h-80 min-h-44 flex-col lg:max-h-none lg:min-h-[150px] lg:flex-1">
       <header className="engraved flex items-baseline justify-between px-3 pb-2 pt-2.5">
         <h2 className={TITLE}>Track crate</h2>
         <span className="text-[11px] text-ink-soft">{records.length === 1 ? "1 record" : `${records.length} records`}</span>

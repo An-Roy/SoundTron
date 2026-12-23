@@ -45,6 +45,29 @@ Tasks API's streaming mode is `runningMode: "VIDEO"` + `detectForVideo()` per an
 mode). The Wasm runtime and model load from MediaPipe's CDN on first use. Stopping the camera or leaving the page cancels the
 frame loop, stops every webcam track and closes the landmarker. Gesture thresholds live in `lib/gesture/gesture-recognizer.ts`.
 
+## Mark 2B: Master Track
+
+Arrange samples from different tracks into one master track.
+
+- **Grab to Master** (deck) puts the grab window, at the current pitch, at the end of the Master Track as a new snippet. In
+  code, call `grabCurrentSampleToMaster()` from `useAudioEngine()`.
+- **Source / Master** (deck) choose what the bottom panel shows, and which deck the space bar and open palm control.
+- **Timeline** (Master deck): one lane per snippet. Drag a snippet to choose when it plays; drag its right edge to trim it,
+  or past its end to repeat it. Drag the pin or click the ruler to choose where playback starts. Snippets stick to each
+  other's edges, and to beats while **Snap beats** is on. Arrow keys nudge the focused snippet; Shift + arrows resize it.
+- **Loop** repeats the arrangement; with it off, the pin returns to the start and stops.
+- **Transitions** (right rack) set how the selected snippet takes over from the one before it: Cut, Smooth, Filter,
+  Bass swap, Echo out or Breath, over ½ to 4 bars. If the two touch, the snippet and everything after it slide earlier so
+  they overlap by that length. Snippets that carry on underneath are not faded. Presets live in `lib/audio/transitions.ts`.
+- The **Master track** rack (left) has mute, volume and remove for each snippet. **Keep on** leaves the Master Track
+  playing while you browse, load and preview tracks.
+- **Drums as snippets:** the **+** on a drum pad puts that beat on the timeline in its own lane, behind the samples. The
+  first beat runs to the end of the song. Another one fills the rest if the drums stop short, or takes over from the pin if
+  they do not, with a one-bar Smooth transition. Drag either edge to resize it. (Hitting the pad itself still plays the
+  beat live over whichever deck is playing.)
+- Drums are stretched to the Master tempo, which comes from the oldest sample with a known BPM. Samples are not stretched.
+- The arrangement lasts until the page is reloaded.
+
 ## Phase 4: Control-room interface
 
 - The camera fills the window. When it is off, the last frame fades into `AnalogBackdrop`, a turntable that turns while
@@ -65,7 +88,7 @@ hooks/useAudioEngine.ts   Engine lifecycle + silent AudioContext unlock + useSyn
 hooks/useHandGestures.ts  Webcam + Hand Landmarker frame loop + landmark drawing (Phase 2)
 hooks/useFileDrop.ts      Window-wide audio file drop
 hooks/useTrackCrate.ts    This session's uploaded files
-lib/audio/                AudioEngine (Tone.js), library loader/validator, peaks, time utils
+lib/audio/                AudioEngine and MasterTrack (Tone.js), library loader/validator, peaks, time utils
 lib/gesture/              Gesture recognizer (pinch drag / wrist flick / two-hand resize), One Euro filter, landmarker loader
 lib/studio/               applyStudioAction (used by the Phase 3 voice agent)
 types/                    Shared TypeScript interfaces (audio.ts, studio-action.ts)
