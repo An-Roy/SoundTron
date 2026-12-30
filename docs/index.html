@@ -1,0 +1,2470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#E8E0D2" />
+  <title>SoundTron Mark 2 — Engineering X-Ray</title>
+  <style>
+    :root {
+      color-scheme: light;
+      /* Exact control-room palette from app/globals.css */
+      --color-parchment: #f4efe6;
+      --color-putty: #e8e0d2;
+      --color-putty-dark: #cfc3b0;
+      --color-ink: #1e1916;
+      --color-ink-soft: #5c5046;
+      --color-maroon: #6e1e2e;
+      --color-maroon-dark: #4a121d;
+      --color-maroon-light: #9e3a4d;
+      --color-ivory: #f7eedd;
+      --color-lcd: #2a201b;
+      --color-lcd-text: #f0dfc3;
+      --color-lcd-warn: #f2cf95;
+      --color-lcd-err: #f4b3b3;
+      --color-ok: #78b37a;
+
+      --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+
+      /* Paper grain & brushed anodized metal SVG textures from app/globals.css */
+      --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .22 0 0 0 0 .1 0 0 0 .34 -.08'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+      --brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Cfilter id='b'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .36 0 0 0 0 .22 0 0 0 0 .1 0 0 0 .34 -.1'/%3E%3C/filter%3E%3Crect width='400' height='200' filter='url(%23b)'/%3E%3C/svg%3E");
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        var(--grain),
+        radial-gradient(75% 65% at 50% 10%, #f6f1e8, var(--color-putty) 62%, #d5c8b4);
+      color: var(--color-ink);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--color-maroon);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 2px;
+    }
+
+    a:hover {
+      color: var(--color-maroon-dark);
+    }
+
+    button, input {
+      font-family: inherit;
+    }
+
+    button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--color-maroon-light);
+      outline-offset: 2px;
+    }
+
+    /* Hardware surfaces matching app/globals.css */
+    .faceplate {
+      border: 1px solid rgba(30, 25, 22, 0.42);
+      border-radius: 6px;
+      background:
+        var(--grain),
+        linear-gradient(178deg, #f8f4ec, var(--color-parchment) 40%, #ebe3d5);
+      box-shadow:
+        inset 0 1px 0 #fffdf8,
+        inset 0 -2px 0 rgba(74, 50, 34, 0.12),
+        0 1px 1px rgba(46, 28, 18, 0.3),
+        0 10px 22px -8px rgba(46, 28, 18, 0.36);
+    }
+
+    .faceplate-metal {
+      background:
+        var(--brushed),
+        linear-gradient(180deg, #efe8db, var(--color-putty) 45%, #d8cdbb);
+    }
+
+    .faceplate-oxblood {
+      border-color: #2f0a12;
+      color: var(--color-ivory);
+      background:
+        var(--grain),
+        linear-gradient(172deg, #7f2738, var(--color-maroon) 45%, #57151f);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 214, 206, 0.3),
+        inset 0 -2px 0 rgba(0, 0, 0, 0.25),
+        0 1px 1px rgba(46, 28, 18, 0.35),
+        0 10px 22px -8px rgba(46, 28, 18, 0.48);
+    }
+
+    .engraved {
+      border-bottom: 1px solid rgba(30, 25, 22, 0.28);
+      box-shadow: 0 1px 0 rgba(255, 253, 248, 0.8);
+    }
+
+    .well {
+      border: 1px solid rgba(30, 25, 22, 0.3);
+      border-radius: 4px;
+      background: rgba(96, 72, 52, 0.12);
+      box-shadow:
+        inset 0 2px 5px rgba(46, 28, 18, 0.24),
+        0 1px 0 rgba(255, 253, 248, 0.8);
+    }
+
+    .lcd {
+      border: 1px solid #120d0a;
+      border-radius: 4px;
+      color: var(--color-lcd-text);
+      background: linear-gradient(180deg, #1f1713, var(--color-lcd) 40%, #30251f);
+      box-shadow:
+        inset 0 2px 6px rgba(0, 0, 0, 0.65),
+        0 1px 0 rgba(255, 253, 248, 0.7);
+    }
+
+    .keycap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      border: 1px solid rgba(30, 25, 22, 0.5);
+      border-radius: 5px;
+      color: var(--color-ink);
+      background: linear-gradient(180deg, #fffcf5, #eee6d8 55%, #ded3c1);
+      box-shadow:
+        inset 0 1px 0 #fff,
+        0 3px 0 #a89984,
+        0 5px 6px rgba(46, 28, 18, 0.28);
+      transition: transform 70ms ease-out, box-shadow 70ms ease-out, filter 120ms;
+      text-decoration: none;
+    }
+
+    .keycap:hover {
+      filter: brightness(1.03);
+    }
+
+    .keycap:active,
+    .keycap[data-latched="true"],
+    .keycap[aria-pressed="true"] {
+      transform: translateY(2px);
+      box-shadow:
+        inset 0 2px 4px rgba(46, 28, 18, 0.3),
+        0 1px 0 #a89984;
+    }
+
+    .keycap-oxblood {
+      border-color: #2f0a12;
+      color: var(--color-ivory);
+      background: linear-gradient(180deg, #8a2c3f, var(--color-maroon) 55%, #5c1724);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 214, 206, 0.4),
+        0 3px 0 #38101a,
+        0 5px 6px rgba(46, 28, 18, 0.36);
+    }
+
+    .keycap-oxblood:hover {
+      color: var(--color-ivory);
+    }
+
+    .keycap-oxblood:active,
+    .keycap-oxblood[data-latched="true"],
+    .keycap-oxblood[aria-pressed="true"] {
+      background: linear-gradient(180deg, var(--color-maroon-dark), #611a28);
+      box-shadow:
+        inset 0 2px 5px rgba(0, 0, 0, 0.5),
+        0 1px 0 #38101a;
+    }
+
+    .lamp {
+      display: inline-block;
+      flex-shrink: 0;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #6b4a48, #35191c 70%);
+      box-shadow:
+        inset 0 1px 2px rgba(0, 0, 0, 0.6),
+        0 0 0 2px rgba(30, 25, 22, 0.22),
+        0 1px 0 2px rgba(255, 253, 248, 0.5);
+    }
+
+    .lamp-on {
+      background: radial-gradient(circle at 38% 32%, #ffc9c4, #d2465f 38%, #8d2238 80%);
+      box-shadow:
+        0 0 0 2px rgba(30, 25, 22, 0.28),
+        0 0 8px 1px rgba(190, 62, 86, 0.65);
+    }
+
+    .lamp-ok {
+      background: radial-gradient(circle at 38% 32%, #d5f5d6, #5fa964 42%, #2f6933 82%);
+      box-shadow:
+        0 0 0 2px rgba(30, 25, 22, 0.28),
+        0 0 7px 1px rgba(95, 169, 100, 0.55);
+    }
+
+    .lamp-warn {
+      background: radial-gradient(circle at 38% 32%, #fff2c2, #e0a538 42%, #8a5b10 82%);
+      box-shadow:
+        0 0 0 2px rgba(30, 25, 22, 0.28),
+        0 0 7px 1px rgba(224, 165, 56, 0.55);
+    }
+
+    .sign {
+      border: 1px solid #1a0a0c;
+      border-radius: 3px;
+      color: #a98f86;
+      background: linear-gradient(180deg, #33201f, #41292a);
+      box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      transition: background 180ms, color 180ms, box-shadow 180ms;
+    }
+
+    .sign-ready {
+      color: #f3d9cf;
+      background: linear-gradient(180deg, #4a1a24, #5d2230);
+    }
+
+    .sign-lit {
+      color: #fff4e4;
+      background: radial-gradient(90% 140% at 50% 50%, #b8405a, #8a2539 70%, #6e1e2e);
+      box-shadow:
+        inset 0 0 8px rgba(255, 190, 180, 0.4),
+        0 0 10px rgba(174, 58, 82, 0.45);
+    }
+
+    .label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--color-ink-soft);
+    }
+
+    .title-serif {
+      font-family: var(--font-serif);
+      font-weight: 400;
+      line-height: 1.05;
+      margin: 0;
+    }
+
+    /* Layout container */
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* Quick nav strip */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+    }
+
+    .topbar-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 11px;
+    }
+
+    .topbar-nav a {
+      color: var(--color-ink-soft);
+      text-decoration: none;
+      letter-spacing: 0.04em;
+    }
+
+    .topbar-nav a:hover {
+      color: var(--color-maroon);
+    }
+
+    /* Module shell */
+    .module {
+      padding: 20px 22px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .module-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+    }
+
+    .module-head h2 {
+      font-size: 28px;
+      color: var(--color-ink);
+    }
+
+    .module-kicker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .module-sub {
+      margin: 4px 0 0;
+      color: var(--color-ink-soft);
+      font-size: 12px;
+      max-width: 72ch;
+    }
+
+    /* Module 1: Header & Snapshot */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .hero-title {
+      font-size: clamp(32px, 4.2vw, 44px);
+      letter-spacing: -0.01em;
+      color: var(--color-ink);
+    }
+
+    .hero-summary {
+      margin: 12px 0 16px;
+      color: var(--color-ink);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .btn-md {
+      padding: 7px 13px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .spec-cell {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .spec-val {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+
+    /* Screenshot monitor frame */
+    .snapshot-frame {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .snapshot-viewport {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      border-radius: 3px;
+      border: 1px solid #120d0a;
+      background: linear-gradient(180deg, #1f1713, var(--color-lcd) 45%, #2b211c);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .snapshot-viewport img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .snapshot-fallback {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      gap: 8px;
+      color: var(--color-lcd-text);
+      width: 100%;
+      height: 100%;
+    }
+
+    .snapshot-viewport.is-missing img {
+      display: none;
+    }
+
+    .snapshot-viewport.is-missing .snapshot-fallback {
+      display: flex;
+    }
+
+    .snapshot-caption {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--color-ink-soft);
+    }
+
+    /* Module 2: Contract Inspector */
+    .contract-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .cmd-bank {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .cmd-pad {
+      text-align: left;
+      padding: 10px 12px;
+      border: 1px solid rgba(30, 25, 22, 0.45);
+      border-radius: 5px;
+      background: linear-gradient(180deg, #fffcf5, #efe7da 60%, #e1d6c5);
+      box-shadow: inset 0 1px 0 #fff, 0 2px 0 #a89984;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: transform 70ms ease-out, box-shadow 70ms ease-out, border-color 140ms, background 140ms;
+    }
+
+    .cmd-pad:hover {
+      filter: brightness(1.02);
+    }
+
+    .cmd-pad[aria-pressed="true"] {
+      border-color: #2f0a12;
+      color: var(--color-ivory);
+      background: linear-gradient(172deg, #7f2738, var(--color-maroon) 55%, var(--color-maroon-dark));
+      box-shadow: inset 0 1px 0 rgba(255, 214, 206, 0.35), 0 1px 0 #38101a;
+      transform: translateY(1px);
+    }
+
+    .cmd-pad[aria-pressed="true"] .cmd-meta {
+      color: rgba(247, 238, 221, 0.78);
+    }
+
+    .cmd-quote {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+
+    .cmd-meta {
+      font-size: 10px;
+      color: var(--color-ink-soft);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .malformed-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+    }
+
+    .malformed-modes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .malformed-modes[hidden] {
+      display: none;
+    }
+
+    .pipeline-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .stage-card {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border: 1px solid rgba(30, 25, 22, 0.36);
+      border-radius: 5px;
+      background: rgba(255, 252, 245, 0.65);
+      transition: border-color 180ms, box-shadow 180ms, opacity 200ms, transform 180ms;
+      opacity: 0.45;
+    }
+
+    .stage-card.is-active {
+      opacity: 1;
+      border-color: var(--color-maroon);
+      box-shadow: 0 0 0 1px rgba(110, 30, 46, 0.25), 0 4px 12px -4px rgba(46, 28, 18, 0.25);
+    }
+
+    .stage-card.is-error {
+      opacity: 1;
+      border-color: #8d2238;
+      background: rgba(110, 30, 46, 0.08);
+    }
+
+    .stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .stage-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .code-box {
+      padding: 9px 10px;
+      font-size: 11px;
+      line-height: 1.48;
+      margin: 0;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      flex: 1;
+    }
+
+    .tok-key { color: #e8b89a; }
+    .tok-str { color: #b7d9a7; }
+    .tok-num { color: #f2cf95; }
+    .tok-bad { color: #ff9c9c; text-decoration: line-through; }
+    .tok-ok  { color: #9cd99e; }
+    .tok-dim { color: #a79687; }
+
+    .diff-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11px;
+    }
+
+    .diff-item {
+      padding: 5px 7px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.06);
+      border-left: 2px solid var(--color-maroon-light);
+    }
+
+    .diff-item.is-safe {
+      border-left-color: #78b37a;
+    }
+
+    .diff-item.is-warn {
+      border-left-color: #e0a538;
+      color: var(--color-lcd-warn);
+    }
+
+    .diff-item.is-reject {
+      border-left-color: #d2465f;
+      color: var(--color-lcd-err);
+    }
+
+    /* Module 3: Gesture Guardrail Simulator */
+    .sim-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+    }
+
+    .sim-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sim-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.9fr);
+      gap: 14px;
+      align-items: stretch;
+    }
+
+    .canvas-shell {
+      position: relative;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    #gesture-canvas {
+      width: 100%;
+      height: 360px;
+      display: block;
+      border-radius: 4px;
+      border: 1px solid #120d0a;
+      background: #231a16;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .sim-telemetry {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .counter-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .counter-box {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .counter-num {
+      font-size: 28px;
+      font-weight: 600;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+    }
+
+    .counter-num.is-spam {
+      color: var(--color-lcd-err);
+    }
+
+    .counter-num.is-clean {
+      color: #a9dfa9;
+    }
+
+    .param-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+
+    .param-table td {
+      padding: 4px 0;
+      border-bottom: 1px solid rgba(30, 25, 22, 0.12);
+    }
+
+    .param-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .param-table td:last-child {
+      text-align: right;
+      font-weight: 600;
+      color: var(--color-maroon);
+    }
+
+    .event-log {
+      padding: 8px 10px;
+      height: 92px;
+      overflow-y: auto;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    /* Module 4: Architecture Map */
+    .arch-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+      gap: 14px;
+      align-items: stretch;
+    }
+
+    .arch-diagram-wrap {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .arch-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .arch-node {
+      cursor: pointer;
+      transition: filter 120ms;
+    }
+
+    .arch-node:hover .node-box {
+      stroke: var(--color-maroon);
+      stroke-width: 2;
+    }
+
+    .arch-node.is-selected .node-box {
+      fill: var(--color-maroon);
+      stroke: #2f0a12;
+      stroke-width: 2;
+    }
+
+    .arch-node.is-selected .node-title {
+      fill: var(--color-ivory);
+    }
+
+    .arch-node.is-selected .node-sub {
+      fill: rgba(247, 238, 221, 0.8);
+    }
+
+    .arch-node.is-selected .node-tag {
+      fill: #f2cf95;
+    }
+
+    .arch-inspector {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: space-between;
+    }
+
+    .file-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 3px;
+      border: 1px solid rgba(30, 25, 22, 0.3);
+      background: rgba(255, 252, 245, 0.85);
+      font-size: 11px;
+      color: var(--color-maroon);
+      text-decoration: none;
+    }
+
+    .file-chip:hover {
+      background: #fff;
+      border-color: var(--color-maroon);
+    }
+
+    .tradeoff-body {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--color-ink);
+    }
+
+    .facts-box {
+      padding: 10px 12px;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .facts-box ul {
+      margin: 4px 0 0;
+      padding-left: 16px;
+    }
+
+    .facts-box li {
+      margin-bottom: 3px;
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 11px;
+      color: var(--color-ink-soft);
+      padding: 4px 0 8px;
+    }
+
+    @media (max-width: 920px) {
+      .hero-grid,
+      .sim-layout,
+      .arch-layout {
+        grid-template-columns: 1fr;
+      }
+      .pipeline-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .cmd-bank,
+      .pipeline-grid,
+      .spec-strip {
+        grid-template-columns: 1fr;
+      }
+      .module {
+        padding: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <!-- Compact control-room nav strip -->
+    <nav class="faceplate faceplate-metal topbar" aria-label="Case study sections">
+      <div class="module-kicker">
+        <span class="lamp lamp-on" aria-hidden="true"></span>
+        <span class="label" style="color: var(--color-ink);">SoundTron · Mark 2 · Architecture X-Ray</span>
+      </div>
+      <div class="topbar-nav">
+        <a href="#snapshot">01 Snapshot</a>
+        <a href="#contract">02 Prompt→JSON</a>
+        <a href="#guardrails">03 Vision Guardrails</a>
+        <a href="#architecture">04 System Map</a>
+      </div>
+    </nav>
+
+    <!-- =================================================================== -->
+    <!-- MODULE 1: COMPACT HEADER & STUDIO SNAPSHOT                          -->
+    <!-- =================================================================== -->
+    <section id="snapshot" class="faceplate module" aria-labelledby="hero-heading">
+      <div class="hero-grid">
+        <div>
+          <div class="module-kicker" style="margin-bottom: 8px;">
+            <span class="sign sign-lit">Mark 2</span>
+            <span class="label">Interactive Engineering Case Study</span>
+          </div>
+          <h1 id="hero-heading" class="title-serif hero-title">SoundTron Mark 2 — Engineering X-Ray</h1>
+          <p class="hero-summary">
+            SoundTron Mark 2 is a real-time browser multimodal sampling studio where always-on voice commands
+            (<code>"OK Sound"</code> &rarr; hedged Gemini structured JSON) and webcam hand tracking
+            (MediaPipe WebGL &rarr; One Euro filter &amp; latch guardrails) converge on a deterministic
+            Tone.js dual-clock audio engine. Audio decoding, 9 synthesized transitions, and 21-landmark vision
+            inference run entirely client-side; a single stateless Next.js route isolates the Gemini API key.
+          </p>
+
+          <div class="hero-actions">
+            <a
+              class="keycap keycap-oxblood btn-md"
+              href="https://github.com/An-Roy/SoundTron"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              View Source on GitHub &rarr;
+            </a>
+            <a class="keycap btn-md" href="#contract">Inspect JSON Contract</a>
+            <a class="keycap btn-md" href="#guardrails">Test Vision Guardrails</a>
+          </div>
+
+          <div class="spec-strip">
+            <div class="well spec-cell">
+              <span class="label">LLM Path</span>
+              <span class="spec-val">Hedged 3.5-Lite ∥ 3.6</span>
+            </div>
+            <div class="well spec-cell">
+              <span class="label">Vision Rate</span>
+              <span class="spec-val">30 fps WebGL · 0 React</span>
+            </div>
+            <div class="well spec-cell">
+              <span class="label">Audio Clocks</span>
+              <span class="spec-val">Transport + AudioCtx</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="well snapshot-frame">
+          <div class="snapshot-viewport" id="snapshot-viewport">
+            <img
+              src="./screenshot.png"
+              alt="SoundTron Mark 2 control-room studio interface"
+              onerror="document.getElementById('snapshot-viewport').classList.add('is-missing')"
+            />
+            <div class="snapshot-fallback" aria-live="polite">
+              <span class="sign sign-ready">Screenshot Slot</span>
+              <div style="font-size: 12px; max-width: 34ch;">
+                Drop a fullscreen capture at <code>docs/screenshot.png</code> to render the live SoundTron Mark 2 control room here.
+              </div>
+              <div style="font-size: 10px; opacity: 0.72;">
+                Left: Track Crate &amp; Master Rack · Center: Camera / Vinyl Stage · Right: Drums, Transitions, Pitch · Bottom: Dual-Deck Transport
+              </div>
+            </div>
+          </div>
+          <div class="snapshot-caption">
+            <span><strong>Studio Layout:</strong> <code>components/studio/StudioShell.tsx</code></span>
+            <span>Client-only WebAudio + Wasm · Offline X-Ray</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MODULE 2: INTERACTIVE PROMPT-TO-JSON CONTRACT INSPECTOR             -->
+    <!-- =================================================================== -->
+    <section id="contract" class="faceplate module" aria-labelledby="contract-heading">
+      <div class="module-head engraved">
+        <div>
+          <div class="module-kicker">
+            <span class="lamp lamp-on" aria-hidden="true"></span>
+            <span class="label">Module 02 · Structured Output &amp; Validation</span>
+          </div>
+          <h2 id="contract-heading" class="title-serif">Interactive Prompt-to-JSON Contract Inspector</h2>
+          <p class="module-sub">
+            Click a spoken command supported by <code>buildStudioActionJsonSchema()</code> in
+            <code>lib/voice/studio-action-schema.ts</code> to trace how raw speech becomes a validated
+            <code>StudioAction</code> diff—or inject malformed LLM output to watch the boundary reject it safely.
+          </p>
+        </div>
+        <span class="sign" id="contract-status-sign">Valid Schema</span>
+      </div>
+
+      <div class="cmd-bank" id="cmd-bank" role="group" aria-label="Example OK Sound voice commands"></div>
+
+      <div class="well malformed-bar">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <button
+            type="button"
+            id="malformed-toggle"
+            class="keycap btn-sm"
+            aria-pressed="false"
+          >
+            <span class="lamp" id="malformed-lamp" aria-hidden="true"></span>
+            Simulate Malformed LLM Output: <strong id="malformed-label">OFF</strong>
+          </button>
+          <span style="font-size: 11px; color: var(--color-ink-soft);" id="malformed-hint">
+            Runs the real allow-list, bounds clamping, and JSON parser guards from <code>route.ts</code> &amp; <code>studio-action-schema.ts</code>.
+          </span>
+        </div>
+        <div class="malformed-modes" id="malformed-modes" hidden>
+          <button type="button" class="keycap btn-sm" data-fault="bad-types" aria-pressed="true">Unknown Action &amp; Wrong Types</button>
+          <button type="button" class="keycap btn-sm" data-fault="out-of-range" aria-pressed="false">Out-of-Range Pitch (+42st) &amp; Negative Time</button>
+          <button type="button" class="keycap btn-sm" data-fault="truncated" aria-pressed="false">Non-Object / Truncated JSON</button>
+        </div>
+      </div>
+
+      <div class="pipeline-grid" aria-live="polite">
+        <div class="stage-card" id="stage-0">
+          <div class="stage-head">
+            <span class="stage-title">01 · Spoken Command</span>
+            <span class="lamp" id="lamp-0" aria-hidden="true"></span>
+          </div>
+          <pre class="lcd code-box" id="out-0"></pre>
+        </div>
+
+        <div class="stage-card" id="stage-1">
+          <div class="stage-head">
+            <span class="stage-title">02 · Gemini JSON</span>
+            <span class="lamp" id="lamp-1" aria-hidden="true"></span>
+          </div>
+          <pre class="lcd code-box" id="out-1"></pre>
+        </div>
+
+        <div class="stage-card" id="stage-2">
+          <div class="stage-head">
+            <span class="stage-title">03 · Schema Validator</span>
+            <span class="lamp" id="lamp-2" aria-hidden="true"></span>
+          </div>
+          <pre class="lcd code-box" id="out-2"></pre>
+        </div>
+
+        <div class="stage-card" id="stage-3">
+          <div class="stage-head">
+            <span class="stage-title">04 · Engine State Diff</span>
+            <span class="lamp" id="lamp-3" aria-hidden="true"></span>
+          </div>
+          <div class="lcd code-box" id="out-3"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MODULE 3: INTERACTIVE MEDIAPIPE GESTURE GUARDRAIL SIMULATOR         -->
+    <!-- =================================================================== -->
+    <section id="guardrails" class="faceplate module" aria-labelledby="guardrails-heading">
+      <div class="module-head engraved">
+        <div>
+          <div class="module-kicker">
+            <span class="lamp lamp-on" aria-hidden="true"></span>
+            <span class="label">Module 03 · Vision Stabilization &amp; Anti-Spam Latch</span>
+          </div>
+          <h2 id="guardrails-heading" class="title-serif">Interactive MediaPipe Gesture Guardrail Simulator</h2>
+          <p class="module-sub">
+            Move your cursor into the closed-fist commit zone (or click <strong>Run Simulated Hand Jitter</strong>).
+            Compare raw noisy webcam coordinates against SoundTron’s actual <code>OneEuroFilter</code>, drift anchor,
+            <code>500 ms</code> hold, <code>120 ms</code> dropout grace, and <code>fistLatched</code> anti-spam state machine.
+          </p>
+        </div>
+        <span class="sign sign-lit" id="sim-mode-sign">Guardrails: ON</span>
+      </div>
+
+      <div class="well sim-toolbar">
+        <div class="sim-group">
+          <button type="button" id="guardrail-off-btn" class="keycap btn-sm" aria-pressed="false">
+            Guardrails: OFF
+          </button>
+          <button type="button" id="guardrail-on-btn" class="keycap keycap-oxblood btn-sm" aria-pressed="true" data-latched="true">
+            Guardrails: ON
+          </button>
+          <button type="button" id="sim-auto-btn" class="keycap btn-sm" aria-pressed="false">
+            Run Simulated Hand Jitter
+          </button>
+        </div>
+        <div class="sim-group">
+          <span class="label" id="sim-input-label">Input: Cursor + 30 fps Jitter</span>
+          <button type="button" id="sim-reset-btn" class="keycap btn-sm">Reset Counters</button>
+        </div>
+      </div>
+
+      <div class="sim-layout">
+        <div class="well canvas-shell">
+          <canvas
+            id="gesture-canvas"
+            width="680"
+            height="360"
+            aria-label="Interactive MediaPipe gesture guardrail canvas simulator"
+          ></canvas>
+          <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--color-ink-soft);">
+            <span>Hold pointer inside the oxblood target zone to simulate a palm-facing closed fist (<code>Grab to Master</code>).</span>
+            <span>Bottom strip: Raw (dashed) vs. One Euro Filtered (solid) + commit spikes.</span>
+          </div>
+        </div>
+
+        <div class="sim-telemetry">
+          <div class="counter-row">
+            <div class="lcd counter-box">
+              <span class="label" style="color: #b8a596;">Master Commits</span>
+              <span class="counter-num is-clean" id="commit-count">0</span>
+              <span style="font-size: 10px; opacity: 0.75;" id="commit-sub">1 clean per hold</span>
+            </div>
+            <div class="lcd counter-box">
+              <span class="label" style="color: #b8a596;">Blocked Jitter</span>
+              <span class="counter-num" id="blocked-count" style="color: var(--color-lcd-warn);">0</span>
+              <span style="font-size: 10px; opacity: 0.75;">suppressed fires</span>
+            </div>
+          </div>
+
+          <div class="lcd" style="padding: 9px 12px; display: flex; flex-direction: column; gap: 6px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <span class="label" style="color: #b8a596;">Recognizer State</span>
+              <span class="sign" id="recognizer-state-badge">IDLE</span>
+            </div>
+            <div style="height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden;">
+              <div id="hold-bar" style="height: 100%; width: 0%; background: var(--color-maroon-light); transition: width 40ms linear;"></div>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 10px; opacity: 0.8;">
+              <span id="telemetry-hold">Hold: 0 / 500 ms</span>
+              <span id="telemetry-drift">Drift: 0.00× handSize</span>
+            </div>
+          </div>
+
+          <div class="well" style="padding: 9px 12px;">
+            <div class="label" style="margin-bottom: 4px;">Real Guardrail Constants (<code>gesture-recognizer.ts</code>)</div>
+            <table class="param-table">
+              <tr><td>One Euro Filter (drag / ratio)</td><td>fc=1.6, &beta;=0.5</td></tr>
+              <tr><td>Closed-fist hold (<code>fistHoldMs</code>)</td><td>500 ms</td></tr>
+              <tr><td>Max anchor drift (<code>fistMaxDrift</code>)</td><td>0.25 &times; handSize</td></tr>
+              <tr><td>Dropout grace (<code>fistGraceMs</code>)</td><td>120 ms</td></tr>
+              <tr><td>Latch release / cooldown</td><td>400 ms / 1200 ms</td></tr>
+              <tr><td>Layer drag deadzone (<code>GesturePanel</code>)</td><td>1.2% timeline</td></tr>
+            </table>
+          </div>
+
+          <div class="lcd event-log" id="sim-log" aria-live="polite">
+            <span class="tok-dim">Move cursor into target zone or click "Run Simulated Hand Jitter"...</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MODULE 4: CLICKABLE ARCHITECTURE & TRADEOFF MAP                     -->
+    <!-- =================================================================== -->
+    <section id="architecture" class="faceplate module" aria-labelledby="arch-heading">
+      <div class="module-head engraved">
+        <div>
+          <div class="module-kicker">
+            <span class="lamp lamp-on" aria-hidden="true"></span>
+            <span class="label">Module 04 · End-to-End System Topology</span>
+          </div>
+          <h2 id="arch-heading" class="title-serif">Clickable Architecture &amp; Tradeoff Map</h2>
+          <p class="module-sub">
+            Two asynchronous browser input pipelines converge on a single deterministic audio engine.
+            Click any subsystem node to inspect its exact repository file paths and key engineering tradeoffs.
+          </p>
+        </div>
+        <span class="label">Click any node to inspect</span>
+      </div>
+
+      <div class="arch-layout">
+        <div class="well arch-diagram-wrap">
+          <svg
+            class="arch-svg"
+            viewBox="0 0 700 370"
+            role="img"
+            aria-label="SoundTron Mark 2 Architecture Diagram showing Voice and Vision pipelines converging on the Tone.js Audio Engine"
+          >
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#5c5046" />
+              </marker>
+              <marker id="arrow-maroon" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e1e2e" />
+              </marker>
+            </defs>
+
+            <!-- Boundary zones -->
+            <rect x="8" y="8" width="684" height="354" rx="8" fill="rgba(244,239,230,0.55)" stroke="rgba(30,25,22,0.22)" stroke-dasharray="5 4" />
+            <text x="22" y="27" font-size="10" font-weight="600" fill="#5c5046" letter-spacing="1.2">BROWSER RUNTIME (ZERO MEDIA UPLOAD)</text>
+
+            <!-- Server boundary box around Gemini route -->
+            <rect x="200" y="38" width="166" height="104" rx="6" fill="rgba(110,30,46,0.08)" stroke="#6e1e2e" stroke-dasharray="4 3" />
+            <text x="210" y="53" font-size="9" font-weight="600" fill="#6e1e2e" letter-spacing="0.9">NEXT.JS SERVER ROUTE</text>
+
+            <!-- Connectors: Voice row -->
+            <line x1="176" y1="96" x2="206" y2="96" stroke="#6e1e2e" stroke-width="1.8" marker-end="url(#arrow-maroon)" />
+            <line x1="358" y1="96" x2="388" y2="96" stroke="#6e1e2e" stroke-width="1.8" marker-end="url(#arrow-maroon)" />
+            <!-- Validator -> Router -->
+            <path d="M 465 130 L 465 160 L 465 168" fill="none" stroke="#6e1e2e" stroke-width="1.8" marker-end="url(#arrow-maroon)" />
+
+            <!-- Connectors: Vision row -->
+            <line x1="176" y1="286" x2="208" y2="286" stroke="#5c5046" stroke-width="1.8" marker-end="url(#arrow)" />
+            <!-- Guardrails -> Router -->
+            <path d="M 358 286 L 465 286 L 465 234" fill="none" stroke="#5c5046" stroke-width="1.8" marker-end="url(#arrow)" />
+
+            <!-- Router -> Tone.js Engine -->
+            <line x1="544" y1="198" x2="564" y2="198" stroke="#6e1e2e" stroke-width="2" marker-end="url(#arrow-maroon)" />
+
+            <!-- Local fast-path dashed bypass from Voice to Router -->
+            <path d="M 96 130 L 96 198 L 386 198" fill="none" stroke="#5c5046" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+            <text x="106" y="191" font-size="9" fill="#5c5046">play / stop local fast-path (0 ms)</text>
+
+            <!-- NODE 1: Voice Capture -->
+            <g class="arch-node" data-node="voice-capture" tabindex="0" role="button" aria-label="Inspect Voice Capture and Pre-Roll">
+              <rect class="node-box" x="20" y="62" width="156" height="68" rx="5" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.2" />
+              <text class="node-tag" x="30" y="79" font-size="9" font-weight="600" fill="#6e1e2e">VOICE INPUT</text>
+              <text class="node-title" x="30" y="97" font-size="12" font-weight="600" fill="#1e1916">Wake Word + Mic</text>
+              <text class="node-sub" x="30" y="114" font-size="10" fill="#5c5046">3s Worklet Pre-Roll · VAD</text>
+            </g>
+
+            <!-- NODE 2: Hedged Gemini API -->
+            <g class="arch-node" data-node="gemini-route" tabindex="0" role="button" aria-label="Inspect Hedged Gemini API Route">
+              <rect class="node-box" x="208" y="62" width="150" height="68" rx="5" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.2" />
+              <text class="node-tag" x="218" y="79" font-size="9" font-weight="600" fill="#6e1e2e">STATELESS API</text>
+              <text class="node-title" x="218" y="97" font-size="12" font-weight="600" fill="#1e1916">Gemini Hedged</text>
+              <text class="node-sub" x="218" y="114" font-size="10" fill="#5c5046">3.5-Lite ∥ 3.6 · temp=0</text>
+            </g>
+
+            <!-- NODE 3: JSON Validator -->
+            <g class="arch-node" data-node="json-validator" tabindex="0" role="button" aria-label="Inspect JSON Schema Validator">
+              <rect class="node-box" x="390" y="62" width="152" height="68" rx="5" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.2" />
+              <text class="node-tag" x="400" y="79" font-size="9" font-weight="600" fill="#6e1e2e">GUARDRAIL</text>
+              <text class="node-title" x="400" y="97" font-size="12" font-weight="600" fill="#1e1916">Schema Validator</text>
+              <text class="node-sub" x="400" y="114" font-size="10" fill="#5c5046">Enums · Clamp · Fuzzy</text>
+            </g>
+
+            <!-- NODE 4: MediaPipe Vision -->
+            <g class="arch-node" data-node="mediapipe" tabindex="0" role="button" aria-label="Inspect Webcam and MediaPipe Wasm">
+              <rect class="node-box" x="20" y="252" width="156" height="68" rx="5" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.2" />
+              <text class="node-tag" x="30" y="269" font-size="9" font-weight="600" fill="#6e1e2e">VISION INPUT</text>
+              <text class="node-title" x="30" y="287" font-size="12" font-weight="600" fill="#1e1916">MediaPipe Wasm</text>
+              <text class="node-sub" x="30" y="304" font-size="10" fill="#5c5046">21 Landmarks · WebGL</text>
+            </g>
+
+            <!-- NODE 5: Gesture Guardrails -->
+            <g class="arch-node" data-node="gesture-guardrails" tabindex="0" role="button" aria-label="Inspect Gesture Guardrails">
+              <rect class="node-box" x="210" y="252" width="148" height="68" rx="5" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.2" />
+              <text class="node-tag" x="220" y="269" font-size="9" font-weight="600" fill="#6e1e2e">STABILIZER</text>
+              <text class="node-title" x="220" y="287" font-size="12" font-weight="600" fill="#1e1916">Gesture Guardrails</text>
+              <text class="node-sub" x="220" y="304" font-size="10" fill="#5c5046">One Euro · Latch · Hold</text>
+            </g>
+
+            <!-- NODE 6: Action / Gesture Router -->
+            <g class="arch-node" data-node="action-router" tabindex="0" role="button" aria-label="Inspect Deterministic Action and Gesture Router">
+              <rect class="node-box" x="390" y="168" width="152" height="62" rx="5" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.2" />
+              <text class="node-tag" x="400" y="185" font-size="9" font-weight="600" fill="#6e1e2e">DISPATCHER</text>
+              <text class="node-title" x="400" y="203" font-size="12" font-weight="600" fill="#1e1916">Action &amp; Deck Router</text>
+              <text class="node-sub" x="400" y="219" font-size="10" fill="#5c5046">Ordered Mutation · Refs</text>
+            </g>
+
+            <!-- NODE 7: Tone.js Audio Engine -->
+            <g class="arch-node is-selected" data-node="audio-engine" tabindex="0" role="button" aria-label="Inspect Tone.js Dual-Clock Audio Engine">
+              <rect class="node-box" x="566" y="114" width="116" height="170" rx="6" fill="#f8f4ec" stroke="#1e1916" stroke-width="1.4" />
+              <text class="node-tag" x="576" y="134" font-size="9" font-weight="600" fill="#6e1e2e">AUDIO CORE</text>
+              <text class="node-title" x="576" y="156" font-size="13" font-weight="600" fill="#1e1916">Tone.js</text>
+              <text class="node-title" x="576" y="173" font-size="13" font-weight="600" fill="#1e1916">Dual-Clock</text>
+              <text class="node-title" x="576" y="190" font-size="13" font-weight="600" fill="#1e1916">Engine</text>
+              <text class="node-sub" x="576" y="216" font-size="10" fill="#5c5046">Source Transport</text>
+              <text class="node-sub" x="576" y="232" font-size="10" fill="#5c5046">Master Timeline</text>
+              <text class="node-sub" x="576" y="248" font-size="10" fill="#5c5046">9 Transitions</text>
+              <text class="node-sub" x="576" y="264" font-size="10" fill="#5c5046">-1 dB Limiter</text>
+            </g>
+          </svg>
+        </div>
+
+        <aside class="faceplate faceplate-metal arch-inspector" id="arch-inspector" aria-live="polite">
+          <div>
+            <div class="module-kicker" style="margin-bottom: 6px;">
+              <span class="lamp lamp-on" aria-hidden="true"></span>
+              <span class="label" id="insp-kicker">Audio Core</span>
+            </div>
+            <h3 class="title-serif" id="insp-title" style="font-size: 26px; margin-bottom: 10px;">Tone.js Dual-Clock Engine</h3>
+            <div class="label" style="margin-bottom: 6px;">Exact Repository Paths</div>
+            <div class="file-chips" id="insp-files"></div>
+          </div>
+
+          <div>
+            <div class="label" style="margin-bottom: 5px;">Engineering Tradeoff</div>
+            <p class="tradeoff-body" id="insp-tradeoff"></p>
+          </div>
+
+          <div class="lcd facts-box" id="insp-facts"></div>
+        </aside>
+      </div>
+    </section>
+
+    <footer class="footer">
+      SoundTron Mark 2 Engineering X-Ray · Pure vanilla HTML/CSS/JS · Zero external dependencies ·
+      <a href="https://github.com/An-Roy/SoundTron" target="_blank" rel="noopener noreferrer">github.com/An-Roy/SoundTron</a>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =====================================================================
+         MODULE 2: INTERACTIVE PROMPT-TO-JSON CONTRACT INSPECTOR
+         Exact schema & validator logic mirroring lib/voice/studio-action-schema.ts
+         and lib/studio/apply-studio-action.ts
+         ===================================================================== */
+
+      const LIBRARY_TRACKS = {
+        "neon-drift": { id: "neon-drift", title: "Neon Drift", bpm: 90, durationSec: 120 },
+        "night-circuit": { id: "night-circuit", title: "Night Circuit", bpm: 120, durationSec: 120 },
+      };
+
+      const DRUM_TAGS = new Set([
+        "punchy", "kick", "boom-bap", "hip-hop", "lofi", "chill", "dusty",
+        "breakbeat", "funky", "snare", "four-on-the-floor", "house", "dance",
+        "trap", "808", "hi-hat", "dark", "psychedelic", "soul", "stomp", "rnb",
+      ]);
+
+      const DRUM_LOOPS = {
+        "punchy-boom-bap-90": { name: "Punchy Boom Bap", bpm: 90, tags: ["punchy", "kick", "boom-bap", "hip-hop"] },
+        "midnight-trap-140": { name: "Midnight Trap", bpm: 140, tags: ["trap", "dark", "808", "hi-hat"] },
+        "lofi-dusty-82": { name: "Lo-fi Dusty", bpm: 82, tags: ["lofi", "chill", "dusty", "hip-hop"] },
+        "four-floor-house-124": { name: "Four-on-the-Floor House", bpm: 124, tags: ["four-on-the-floor", "house", "dance", "kick"] },
+      };
+
+      const TRANSITION_IDS = new Set([
+        "cut", "crossfade", "filter", "bass", "echo", "breath", "riser", "tape-stop", "filter-sweep",
+      ]);
+
+      const PAD_ACTIONS = new Set(["next", "prev", "select"]);
+      const PITCH_MIN = -12;
+      const PITCH_MAX = 12;
+      const MAX_START_SEC = 7200;
+
+      const COMMANDS = [
+        {
+          id: "load-pitch-drums",
+          meta: "Multi-field source command · 4 keys",
+          spoken: "OK Sound, pull up Neon Drift at 1:05, pitch it down 2 semitones, and pair it with a punchy kick",
+          stripped: "pull up Neon Drift at 1:05, pitch it down 2 semitones, and pair it with a punchy kick",
+          context: { currentTrackId: null, currentPitchSemitones: 0, currentDrumId: null, masterLayers: 0 },
+          geminiRaw: {
+            trackId: "neon-drift",
+            startTimeSec: 65,
+            pitchShift: -2,
+            drumTag: "punchy",
+          },
+          diffs: [
+            { text: "trackId: null → \"neon-drift\" (90 BPM)", kind: "safe" },
+            { text: "region: 15.0–30.0s → 65.0–81.0s (6 bars snapped)", kind: "safe" },
+            { text: "pitchSemitones: 0 → -2 (base 0 on new track)", kind: "safe" },
+            { text: "drumLoop: off → \"punchy-boom-bap-90\" (rate 1.00×)", kind: "safe" },
+          ],
+          confirmation: "Loaded Neon Drift at 1:05, pitched -2st, synced Punchy Boom Bap",
+        },
+        {
+          id: "relative-pitch-pad",
+          meta: "Partial update · server-side pitch math",
+          spoken: "OK Sound, pitch it up one more and switch to Midnight Trap",
+          stripped: "pitch it up one more and switch to Midnight Trap",
+          context: { currentTrackId: "neon-drift", currentPitchSemitones: -2, currentDrumId: "punchy-boom-bap-90", masterLayers: 1 },
+          geminiRaw: {
+            pitchShift: 1,
+            drumAction: "select",
+            drumId: "midnight-trap-140",
+          },
+          diffs: [
+            { text: "trackId: unchanged (\"neon-drift\" stays loaded)", kind: "safe" },
+            { text: "pitchSemitones: -2 + (+1) → -1 (resolved server-side)", kind: "safe" },
+            { text: "drumLoop: \"punchy-boom-bap-90\" → \"midnight-trap-140\"", kind: "safe" },
+            { text: "drumRate: 1.00× → 1.29× (half-time match 90 / 70 BPM)", kind: "safe" },
+          ],
+          confirmation: "Pitched -1st. Drum pad: Midnight Trap",
+        },
+        {
+          id: "drum-to-master",
+          meta: "Master timeline placement · selected pad inheritance",
+          spoken: "OK Sound, add this drum to the master track at 15 seconds for 8 seconds",
+          stripped: "add this drum to the master track at 15 seconds for 8 seconds",
+          context: { currentTrackId: "neon-drift", currentPitchSemitones: -1, currentDrumId: "midnight-trap-140", masterLayers: 2 },
+          geminiRaw: {
+            addDrumToMaster: {
+              timestampSec: 15,
+              durationSec: 8,
+            },
+          },
+          diffs: [
+            { text: "addDrumToMaster.drumId omitted → inherits selectedDrumId (\"midnight-trap-140\")", kind: "safe" },
+            { text: "master.layers: +1 drums layer (15.0s–23.0s, overlaid)", kind: "safe" },
+            { text: "live drumLoop: silenced (prevents beat doubling)", kind: "safe" },
+          ],
+          confirmation: "Added Midnight Trap to the Master Track from 0:15 to 0:23",
+        },
+        {
+          id: "transition-and-view",
+          meta: "Layer transition synthesis · view switch",
+          spoken: "OK Sound, add a tape stop between snippet 1 and snippet 2 and open the master track",
+          stripped: "add a tape stop between snippet 1 and snippet 2 and open the master track",
+          context: { currentTrackId: "neon-drift", currentPitchSemitones: -1, currentDrumId: "midnight-trap-140", masterLayers: 2 },
+          geminiRaw: {
+            addTransitionBetween: {
+              transitionId: "tape-stop",
+              fromLayerIndex: 1,
+              toLayerIndex: 2,
+            },
+            masterView: "open",
+          },
+          diffs: [
+            { text: "selectedTransitionId: \"crossfade\" → \"tape-stop\"", kind: "safe" },
+            { text: "masterTransitions: +1 tape-stop (L1 → L2, 1 bar = 2.67s brake)", kind: "safe" },
+            { text: "deckMode: \"source\" → \"master\" (Master Track Rack opens)", kind: "safe" },
+          ],
+          confirmation: "Tape stop from Neon Drift into Night Circuit. Master Track open",
+        },
+      ];
+
+      const FAULTS = {
+        "bad-types": {
+          label: "Unknown Action & Wrong Types",
+          rawText: JSON.stringify({
+            trackId: "hallucinated-track-99",
+            startTimeSec: "one-minute",
+            drumAction: "explode",
+            addTransitionBetween: { transitionId: "laser-beam", fromLayerIndex: "first", toLayerIndex: 2 },
+            unknownKey: true,
+          }, null, 2),
+          parse: function () {
+            return {
+              httpStatus: 200,
+              validated: {},
+              notes: [
+                "trackId \"hallucinated-track-99\" ∉ library.tracks → dropped",
+                "startTimeSec \"one-minute\" not finite number → dropped",
+                "drumAction \"explode\" ∉ [next, prev, select] → dropped",
+                "addTransitionBetween.fromLayerIndex not integer → dropped",
+                "isEmptyStudioAction(action) === true → fallback reply",
+              ],
+              diffs: [
+                { text: "0 audio engine mutations — active playback & layers untouched", kind: "reject" },
+                { text: "UI status: \"I didn't catch a studio command there.\"", kind: "warn" },
+              ],
+            };
+          },
+        },
+        "out-of-range": {
+          label: "Out-of-Range Pitch (+42st) & Negative Time",
+          rawText: JSON.stringify({
+            startTimeSec: -18.5,
+            pitchSet: 42,
+            drumTag: "dubstep-mega",
+          }, null, 2),
+          parse: function () {
+            return {
+              httpStatus: 200,
+              validated: { pitchSemitones: 12 },
+              notes: [
+                "startTimeSec -18.5 < 0 → rejected by asSeconds() (undefined)",
+                "drumTag \"dubstep-mega\" ∉ DRUM_TAGS → dropped by isDrumTag()",
+                "pitchSet 42 → deterministically clamped to PITCH_MAX (+12)",
+              ],
+              diffs: [
+                { text: "startTimeSec: untouched (negative time rejected)", kind: "warn" },
+                { text: "drumLoop: untouched (unknown tag dropped)", kind: "warn" },
+                { text: "pitchSemitones: clamped safely to +12st (within [-12, +12])", kind: "safe" },
+              ],
+            };
+          },
+        },
+        truncated: {
+          label: "Non-Object / Truncated JSON",
+          rawText: '["load", "neon-drift", { "pitchSet": -3',
+          parse: function () {
+            return {
+              httpStatus: 502,
+              validated: null,
+              notes: [
+                "JSON.parse(result.text) throws SyntaxError in route.ts",
+                "Caught before parseGeminiStudioReply(); returns HTTP 502",
+                "VoiceCommandBar sees { ok: false, error } & aborts dispatch",
+              ],
+              diffs: [
+                { text: "HTTP 502: \"Gemini returned malformed JSON\"", kind: "reject" },
+                { text: "0 audio engine mutations — AudioEngine never called", kind: "reject" },
+              ],
+            };
+          },
+        },
+      };
+
+      function escHtml(s) {
+        return String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+      }
+
+      function highlightJson(obj) {
+        const str = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+        return escHtml(str).replace(
+          /(&quot;[^&]+?&quot;)(?=\s*:)|(&quot;[^&]*?&quot;)|\b(-?\d+(?:\.\d+)?)\b|\b(true|false|null)\b/g,
+          function (m, key, strVal, num, bool) {
+            if (key) return '<span class="tok-key">' + key + "</span>";
+            if (strVal) return '<span class="tok-str">' + strVal + "</span>";
+            if (num) return '<span class="tok-num">' + num + "</span>";
+            if (bool) return '<span class="tok-num">' + bool + "</span>";
+            return m;
+          }
+        );
+      }
+
+      /** Exact JS mirror of parseGeminiStudioReply() from lib/voice/studio-action-schema.ts */
+      function runRealValidator(raw, currentPitch) {
+        const asInt = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined);
+        const asSeconds = (v) =>
+          typeof v === "number" && Number.isFinite(v) && v >= 0
+            ? Math.min(MAX_START_SEC, Math.round(v * 10) / 10)
+            : undefined;
+
+        const trackId = LIBRARY_TRACKS[raw.trackId] ? raw.trackId : undefined;
+        const pitchShift = asInt(raw.pitchShift);
+        const basePitch = trackId !== undefined ? 0 : currentPitch;
+        const rawPitch = asInt(raw.pitchSet) ?? (pitchShift ? basePitch + pitchShift : undefined);
+
+        const drumAction = PAD_ACTIONS.has(raw.drumAction) ? raw.drumAction : undefined;
+        const transitionAction = PAD_ACTIONS.has(raw.transitionAction) ? raw.transitionAction : undefined;
+
+        const out = {};
+        if (trackId !== undefined) out.trackId = trackId;
+        const start = asSeconds(raw.startTimeSec);
+        if (start !== undefined) out.startTimeSec = start;
+        if (rawPitch !== undefined) out.pitchSemitones = Math.max(PITCH_MIN, Math.min(PITCH_MAX, rawPitch));
+        if (DRUM_TAGS.has(raw.drumTag)) out.drumTag = raw.drumTag;
+        if (drumAction) out.drumAction = drumAction;
+        if (drumAction === "select" && DRUM_LOOPS[raw.drumId]) out.drumId = raw.drumId;
+        if (raw.addDrumToMaster && typeof raw.addDrumToMaster === "object") {
+          const ts = asSeconds(raw.addDrumToMaster.timestampSec);
+          if (ts !== undefined) {
+            const add = { timestampSec: ts };
+            if (DRUM_LOOPS[raw.addDrumToMaster.drumId]) add.drumId = raw.addDrumToMaster.drumId;
+            const dur = asSeconds(raw.addDrumToMaster.durationSec);
+            if (dur) add.durationSec = dur;
+            out.addDrumToMaster = add;
+          }
+        }
+        if (transitionAction) out.transitionAction = transitionAction;
+        if (transitionAction === "select" && TRANSITION_IDS.has(raw.transitionId)) out.transitionId = raw.transitionId;
+        if (raw.addTransitionBetween && typeof raw.addTransitionBetween === "object") {
+          const fromIdx = asInt(raw.addTransitionBetween.fromLayerIndex);
+          const toIdx = asInt(raw.addTransitionBetween.toLayerIndex);
+          if (fromIdx !== undefined && toIdx !== undefined) {
+            const tr = { fromLayerIndex: fromIdx, toLayerIndex: toIdx };
+            if (TRANSITION_IDS.has(raw.addTransitionBetween.transitionId)) tr.transitionId = raw.addTransitionBetween.transitionId;
+            out.addTransitionBetween = tr;
+          }
+        }
+        if (raw.masterView === "open" || raw.masterView === "close") out.masterView = raw.masterView;
+        return out;
+      }
+
+      let selectedCmdId = COMMANDS[0].id;
+      let malformedOn = false;
+      let selectedFault = "bad-types";
+      let animTimers = [];
+
+      const cmdBankEl = document.getElementById("cmd-bank");
+      const malformedBtn = document.getElementById("malformed-toggle");
+      const malformedLamp = document.getElementById("malformed-lamp");
+      const malformedLabel = document.getElementById("malformed-label");
+      const malformedModesEl = document.getElementById("malformed-modes");
+      const contractSign = document.getElementById("contract-status-sign");
+
+      function buildCommandButtons() {
+        cmdBankEl.innerHTML = "";
+        COMMANDS.forEach((cmd) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cmd-pad";
+          btn.setAttribute("aria-pressed", String(cmd.id === selectedCmdId));
+          btn.dataset.cmdId = cmd.id;
+          btn.innerHTML =
+            '<span class="cmd-meta">' + escHtml(cmd.meta) + "</span>" +
+            '<span class="cmd-quote">&ldquo;' + escHtml(cmd.spoken) + "&rdquo;</span>";
+          btn.addEventListener("click", () => {
+            selectedCmdId = cmd.id;
+            updateCommandButtons();
+            runContractPipeline(true);
+          });
+          cmdBankEl.appendChild(btn);
+        });
+      }
+
+      function updateCommandButtons() {
+        cmdBankEl.querySelectorAll(".cmd-pad").forEach((el) => {
+          el.setAttribute("aria-pressed", String(el.dataset.cmdId === selectedCmdId));
+        });
+      }
+
+      function clearPipelineAnim() {
+        animTimers.forEach((t) => clearTimeout(t));
+        animTimers = [];
+      }
+
+      function runContractPipeline(animate) {
+        clearPipelineAnim();
+        const cmd = COMMANDS.find((c) => c.id === selectedCmdId) || COMMANDS[0];
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const stepDelay = animate && !reduced ? 180 : 0;
+
+        for (let i = 0; i < 4; i++) {
+          const card = document.getElementById("stage-" + i);
+          const lamp = document.getElementById("lamp-" + i);
+          card.classList.remove("is-active", "is-error");
+          lamp.className = "lamp";
+        }
+
+        // Stage 0: Spoken Command + wake-word strip
+        const s0Html =
+          '<span class="tok-dim">// wake-word.ts → findWakePhrase()</span>\n' +
+          '<span class="tok-key">wake:</span> <span class="tok-str">"OK Sound"</span>\n' +
+          '<span class="tok-key">command:</span> <span class="tok-str">' + escHtml(JSON.stringify(cmd.stripped)) + "</span>\n" +
+          '<span class="tok-key">context:</span> ' + highlightJson(cmd.context);
+
+        let s1Html, s2Html, s3Html, isFaulty = false;
+
+        if (!malformedOn) {
+          const validated = runRealValidator(cmd.geminiRaw, cmd.context.currentPitchSemitones);
+          s1Html =
+            '<span class="tok-dim">// responseJsonSchema · temp: 0</span>\n' +
+            highlightJson(cmd.geminiRaw);
+          s2Html =
+            '<span class="tok-ok">✓ PASS · parseGeminiStudioReply()</span>\n' +
+            highlightJson(validated);
+          s3Html =
+            '<ul class="diff-list">' +
+            cmd.diffs
+              .map((d) => '<li class="diff-item is-' + d.kind + '">' + escHtml(d.text) + "</li>")
+              .join("") +
+            '</ul><div class="tok-dim" style="margin-top:8px;font-size:10px;">HUD: &ldquo;' +
+            escHtml(cmd.confirmation) +
+            "&rdquo;</div>";
+
+          contractSign.textContent = "Schema Valid · Dispatched";
+          contractSign.className = "sign sign-ready";
+        } else {
+          isFaulty = true;
+          const fault = FAULTS[selectedFault];
+          const res = fault.parse();
+          s1Html =
+            '<span class="tok-bad">// INJECTED FAULT: ' + escHtml(fault.label) + "</span>\n" +
+            (selectedFault === "truncated"
+              ? '<span class="tok-bad">' + escHtml(fault.rawText) + "</span>"
+              : highlightJson(fault.rawText));
+          s2Html =
+            (res.httpStatus === 502
+              ? '<span class="tok-bad">✗ REJECTED · HTTP 502 (route.ts)</span>\n'
+              : Object.keys(res.validated).length === 0
+                ? '<span class="tok-bad">✗ DROPPED · isEmptyStudioAction()</span>\n'
+                : '<span class="tok-num">⚠ SANITIZED · Clamped &amp; Filtered</span>\n') +
+            res.notes.map((n) => "• " + escHtml(n)).join("\n") +
+            (res.validated !== null ? "\n\n<span class=\"tok-dim\">Output action:</span>\n" + highlightJson(res.validated) : "");
+          s3Html =
+            '<ul class="diff-list">' +
+            res.diffs
+              .map((d) => '<li class="diff-item is-' + d.kind + '">' + escHtml(d.text) + "</li>")
+              .join("") +
+            "</ul>";
+
+          contractSign.textContent = res.httpStatus === 502 ? "Rejected · HTTP 502" : "Guardrail Triggered";
+          contractSign.className = "sign sign-lit";
+        }
+
+        const contents = [s0Html, s1Html, s2Html, s3Html];
+
+        contents.forEach((html, idx) => {
+          const apply = () => {
+            document.getElementById("out-" + idx).innerHTML = html;
+            const card = document.getElementById("stage-" + idx);
+            const lamp = document.getElementById("lamp-" + idx);
+            if (isFaulty && idx >= 1) {
+              card.classList.add("is-error");
+              lamp.classList.add(idx === 2 || idx === 3 ? "lamp-warn" : "lamp-on");
+            } else {
+              card.classList.add("is-active");
+              lamp.classList.add(idx === 3 ? "lamp-ok" : "lamp-on");
+            }
+          };
+          if (stepDelay === 0) apply();
+          else animTimers.push(setTimeout(apply, idx * stepDelay));
+        });
+      }
+
+      malformedBtn.addEventListener("click", () => {
+        malformedOn = !malformedOn;
+        malformedBtn.setAttribute("aria-pressed", String(malformedOn));
+        malformedBtn.dataset.latched = String(malformedOn);
+        malformedBtn.classList.toggle("keycap-oxblood", malformedOn);
+        malformedLamp.className = malformedOn ? "lamp lamp-on" : "lamp";
+        malformedLabel.textContent = malformedOn ? "ON" : "OFF";
+        malformedModesEl.hidden = !malformedOn;
+        runContractPipeline(true);
+      });
+
+      malformedModesEl.querySelectorAll("button[data-fault]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedFault = btn.dataset.fault;
+          malformedModesEl.querySelectorAll("button[data-fault]").forEach((b) => {
+            b.setAttribute("aria-pressed", String(b === btn));
+            b.dataset.latched = String(b === btn);
+          });
+          runContractPipeline(true);
+        });
+      });
+
+      buildCommandButtons();
+      runContractPipeline(false);
+
+      /* =====================================================================
+         MODULE 3: INTERACTIVE MEDIAPIPE GESTURE GUARDRAIL SIMULATOR
+         Exact OneEuroFilter + Closed-Fist Hold/Drift/Grace/Latch/Cooldown math
+         from lib/gesture/one-euro-filter.ts & lib/gesture/gesture-recognizer.ts
+         ===================================================================== */
+
+      class OneEuroFilter {
+        constructor(minCutoff = 1.6, beta = 0.5, derivCutoff = 1.0) {
+          this.minCutoff = minCutoff;
+          this.beta = beta;
+          this.derivCutoff = derivCutoff;
+          this.prevValue = null;
+          this.prevDeriv = 0;
+          this.prevTimeMs = 0;
+        }
+        alpha(cutoffHz, dtSec) {
+          const tau = 1 / (2 * Math.PI * cutoffHz);
+          return 1 / (1 + tau / dtSec);
+        }
+        filter(value, timeMs) {
+          if (this.prevValue === null) {
+            this.prevValue = value;
+            this.prevTimeMs = timeMs;
+            return value;
+          }
+          const dt = Math.max(1e-3, (timeMs - this.prevTimeMs) / 1000);
+          this.prevTimeMs = timeMs;
+          const deriv = (value - this.prevValue) / dt;
+          const aDeriv = this.alpha(this.derivCutoff, dt);
+          const smoothedDeriv = this.prevDeriv + (deriv - this.prevDeriv) * aDeriv;
+          this.prevDeriv = smoothedDeriv;
+          const cutoff = this.minCutoff + this.beta * Math.abs(smoothedDeriv);
+          const aVal = this.alpha(cutoff, dt);
+          const smoothed = this.prevValue + (value - this.prevValue) * aVal;
+          this.prevValue = smoothed;
+          return smoothed;
+        }
+        reset() {
+          this.prevValue = null;
+          this.prevDeriv = 0;
+          this.prevTimeMs = 0;
+        }
+      }
+
+      const CFG = {
+        fistHoldMs: 500,
+        fistCooldownMs: 1200,
+        fistReleaseMs: 400,
+        fistGraceMs: 120,
+        fistMaxDrift: 0.25, // × handSize
+        handSizePx: 112,
+      };
+
+      const canvas = document.getElementById("gesture-canvas");
+      const ctx = canvas.getContext("2d");
+      const guardOffBtn = document.getElementById("guardrail-off-btn");
+      const guardOnBtn = document.getElementById("guardrail-on-btn");
+      const simAutoBtn = document.getElementById("sim-auto-btn");
+      const simResetBtn = document.getElementById("sim-reset-btn");
+      const simModeSign = document.getElementById("sim-mode-sign");
+      const simInputLabel = document.getElementById("sim-input-label");
+      const commitCountEl = document.getElementById("commit-count");
+      const commitSubEl = document.getElementById("commit-sub");
+      const blockedCountEl = document.getElementById("blocked-count");
+      const stateBadgeEl = document.getElementById("recognizer-state-badge");
+      const holdBarEl = document.getElementById("hold-bar");
+      const telHoldEl = document.getElementById("telemetry-hold");
+      const telDriftEl = document.getElementById("telemetry-drift");
+      const simLogEl = document.getElementById("sim-log");
+
+      const ZONE = { x: 340, y: 126, r: 68 };
+      const STRIP = { x: 18, y: 248, w: 644, h: 94 };
+
+      const filterX = new OneEuroFilter(1.6, 0.5, 1.0);
+      const filterY = new OneEuroFilter(1.6, 0.5, 1.0);
+
+      const sim = {
+        guardrailsOn: true,
+        autoRunning: false,
+        autoStartMs: 0,
+        pointerInside: false,
+        pointerX: 140,
+        pointerY: 126,
+
+        rawX: 140,
+        rawY: 126,
+        smoothX: 140,
+        smoothY: 126,
+        dropoutActive: false,
+
+        // Real GestureRecognizer closed-fist state machine fields
+        hold: null, // { startMs, lastSeenMs, anchorX, anchorY }
+        fistLatched: false,
+        latchedFistMs: -Infinity,
+        lastFistMs: -Infinity,
+        flashUntilMs: 0,
+
+        // Telemetry
+        commits: 0,
+        blocked: 0,
+        lastSampleMs: 0,
+        history: [], // { rawIn, smoothIn, rawDist, smoothDist, commit, spam }
+        rawTrail: [],
+        smoothTrail: [],
+        logs: [],
+      };
+
+      function pushLog(msg, cls) {
+        const ts = ((performance.now() % 60000) / 1000).toFixed(2) + "s";
+        sim.logs.unshift('<div class="' + (cls || "") + '">[' + ts + "] " + escHtml(msg) + "</div>");
+        if (sim.logs.length > 18) sim.logs.pop();
+        simLogEl.innerHTML = sim.logs.join("");
+      }
+
+      function resetSimState(keepMode) {
+        filterX.reset();
+        filterY.reset();
+        sim.hold = null;
+        sim.fistLatched = false;
+        sim.latchedFistMs = -Infinity;
+        sim.lastFistMs = -Infinity;
+        sim.flashUntilMs = 0;
+        sim.commits = 0;
+        sim.blocked = 0;
+        sim.history = [];
+        sim.rawTrail = [];
+        sim.smoothTrail = [];
+        sim.logs = [];
+        if (!keepMode) {
+          sim.autoRunning = false;
+          simAutoBtn.setAttribute("aria-pressed", "false");
+          simAutoBtn.dataset.latched = "false";
+        }
+        simLogEl.innerHTML = '<span class="tok-dim">Counters reset. Enter zone or run simulated jitter.</span>';
+        updateTelemetryUI(0, 0, "IDLE");
+      }
+
+      function setGuardrails(on) {
+        sim.guardrailsOn = on;
+        guardOnBtn.setAttribute("aria-pressed", String(on));
+        guardOnBtn.dataset.latched = String(on);
+        guardOnBtn.classList.toggle("keycap-oxblood", on);
+
+        guardOffBtn.setAttribute("aria-pressed", String(!on));
+        guardOffBtn.dataset.latched = String(!on);
+        guardOffBtn.classList.toggle("keycap-oxblood", !on);
+
+        simModeSign.textContent = on ? "Guardrails: ON" : "Guardrails: OFF";
+        simModeSign.className = on ? "sign sign-lit" : "sign sign-ready";
+        commitSubEl.textContent = on ? "1 clean per hold" : "raw threshold spam";
+        resetSimState(true);
+        pushLog(
+          on
+            ? "Guardrails ON: OneEuroFilter(1.6,0.5) + 500ms hold + latch"
+            : "Guardrails OFF: raw noisy coordinates fire directly on threshold",
+          on ? "tok-ok" : "tok-bad"
+        );
+      }
+
+      guardOnBtn.addEventListener("click", () => setGuardrails(true));
+      guardOffBtn.addEventListener("click", () => setGuardrails(false));
+      simResetBtn.addEventListener("click", () => resetSimState(true));
+
+      simAutoBtn.addEventListener("click", () => {
+        sim.autoRunning = !sim.autoRunning;
+        sim.autoStartMs = performance.now();
+        simAutoBtn.setAttribute("aria-pressed", String(sim.autoRunning));
+        simAutoBtn.dataset.latched = String(sim.autoRunning);
+        simAutoBtn.textContent = sim.autoRunning ? "Stop Simulated Jitter" : "Run Simulated Hand Jitter";
+        simInputLabel.textContent = sim.autoRunning
+          ? "Input: Scripted 30 fps Jitter + Dropout"
+          : "Input: Cursor + 30 fps Jitter";
+        if (sim.autoRunning) {
+          resetSimState(true);
+          pushLog("Simulated hand approaching zone (with 30 fps jitter & 60 ms dropout)...", "tok-num");
+        }
+      });
+
+      function canvasCoordsFromEvent(e) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return {
+          x: Math.max(20, Math.min(canvas.width - 20, (e.clientX - rect.left) * scaleX)),
+          y: Math.max(20, Math.min(STRIP.y - 16, (e.clientY - rect.top) * scaleY)),
+        };
+      }
+
+      canvas.addEventListener("pointermove", (e) => {
+        const p = canvasCoordsFromEvent(e);
+        sim.pointerX = p.x;
+        sim.pointerY = p.y;
+        sim.pointerInside = true;
+        if (sim.autoRunning) {
+          sim.autoRunning = false;
+          simAutoBtn.setAttribute("aria-pressed", "false");
+          simAutoBtn.dataset.latched = "false";
+          simAutoBtn.textContent = "Run Simulated Hand Jitter";
+          simInputLabel.textContent = "Input: Cursor + 30 fps Jitter";
+        }
+      });
+
+      canvas.addEventListener("pointerleave", () => {
+        sim.pointerInside = false;
+      });
+
+      function updateTelemetryUI(holdMs, driftRatio, stateText) {
+        commitCountEl.textContent = String(sim.commits);
+        commitCountEl.className = "counter-num " + (!sim.guardrailsOn && sim.commits > 1 ? "is-spam" : "is-clean");
+        blockedCountEl.textContent = String(sim.blocked);
+        stateBadgeEl.textContent = stateText;
+        stateBadgeEl.className =
+          stateText === "SPAM FIRING"
+            ? "sign sign-lit"
+            : stateText === "COMMITTED" || stateText === "LATCHED"
+              ? "sign sign-lit"
+              : stateText === "FIST HOLD"
+                ? "sign sign-ready"
+                : "sign";
+        const pct = Math.min(100, Math.round((holdMs / CFG.fistHoldMs) * 100));
+        holdBarEl.style.width = pct + "%";
+        telHoldEl.textContent = "Hold: " + Math.round(holdMs) + " / " + CFG.fistHoldMs + " ms";
+        telDriftEl.textContent = "Drift: " + driftRatio.toFixed(2) + "× handSize";
+      }
+
+      /** Deterministic scripted hand path: approach → noisy hold near boundary + 60ms dropout → retract */
+      function scriptedHandPos(now) {
+        const cycle = 3600;
+        const t = (now - sim.autoStartMs) % cycle;
+        let baseX, baseY, dropout = false;
+        if (t < 650) {
+          // Move from left into the commit zone
+          const u = t / 650;
+          const ease = u * u * (3 - 2 * u);
+          baseX = 120 + (ZONE.x - 120) * ease;
+          baseY = ZONE.y + Math.sin(u * Math.PI) * 12;
+        } else if (t < 2150) {
+          // Hold inside the zone (hovering near outer edge so raw jitter crosses boundary)
+          const u = (t - 650) / 1500;
+          baseX = ZONE.x + Math.sin(u * Math.PI * 2) * 10;
+          baseY = ZONE.y + Math.cos(u * Math.PI * 3) * 8;
+          // Inject one realistic 60 ms MediaPipe landmark dropout mid-hold (<= 120ms fistGraceMs)
+          if (t > 960 && t < 1020) dropout = true;
+        } else if (t < 2750) {
+          // Retract out of zone to release latch
+          const u = (t - 2150) / 600;
+          const ease = u * u * (3 - 2 * u);
+          baseX = ZONE.x + (560 - ZONE.x) * ease;
+          baseY = ZONE.y - Math.sin(u * Math.PI) * 10;
+        } else {
+          // Rest outside zone so fistReleaseMs (400 ms) clears cleanly
+          baseX = 560;
+          baseY = ZONE.y;
+        }
+        return { x: baseX, y: baseY, dropout };
+      }
+
+      function stepSimulation(now) {
+        // Sample at ~30 fps (33 ms), matching CAMERA_CONSTRAINTS frameRate ideal: 30
+        if (now - sim.lastSampleMs < 33) return;
+        sim.lastSampleMs = now;
+
+        let baseX, baseY, dropout = false;
+        if (sim.autoRunning) {
+          const p = scriptedHandPos(now);
+          baseX = p.x;
+          baseY = p.y;
+          dropout = p.dropout;
+        } else {
+          baseX = sim.pointerX;
+          baseY = sim.pointerY;
+        }
+
+        // Realistic webcam landmark jitter (higher-frequency multi-sine + bounded random noise)
+        const jitterAmp = sim.autoRunning ? 15 : 13;
+        const jx = (Math.random() - 0.5) * 2 * jitterAmp + Math.sin(now * 0.047) * 5;
+        const jy = (Math.random() - 0.5) * 2 * jitterAmp + Math.cos(now * 0.061) * 5;
+
+        sim.dropoutActive = dropout;
+        sim.rawX = baseX + jx;
+        sim.rawY = baseY + jy;
+
+        if (!dropout) {
+          sim.smoothX = filterX.filter(sim.rawX, now);
+          sim.smoothY = filterY.filter(sim.rawY, now);
+        }
+
+        const rawDist = Math.hypot(sim.rawX - ZONE.x, sim.rawY - ZONE.y);
+        const smoothDist = Math.hypot(sim.smoothX - ZONE.x, sim.smoothY - ZONE.y);
+        const rawInZone = !dropout && rawDist <= ZONE.r;
+        const smoothInZone = !dropout && smoothDist <= ZONE.r;
+
+        let firedCommit = false;
+        let spamFired = false;
+        let holdMs = 0;
+        let driftRatio = 0;
+        let stateLabel = "IDLE";
+
+        if (!sim.guardrailsOn) {
+          // Guardrails OFF: raw noisy coordinate crossing / sitting in threshold fires every frame
+          if (rawInZone) {
+            sim.commits += 1;
+            firedCommit = true;
+            spamFired = sim.commits > 1;
+            sim.flashUntilMs = now + 220;
+            stateLabel = "SPAM FIRING";
+            if (sim.commits === 1 || sim.commits % 5 === 0) {
+              pushLog("RAW COMMIT #" + sim.commits + " (duplicate spam — no hold/latch)", "tok-bad");
+            }
+          } else {
+            stateLabel = dropout ? "DROPOUT" : "IDLE";
+          }
+        } else {
+          // Guardrails ON: exact GestureRecognizer.detectFist() logic
+          if (sim.fistLatched) {
+            if (smoothInZone) {
+              sim.latchedFistMs = now;
+              sim.blocked += 1;
+              stateLabel = "LATCHED";
+            } else if (now - sim.latchedFistMs >= CFG.fistReleaseMs) {
+              sim.fistLatched = false;
+              pushLog("Latch released after 400 ms open hand — ready", "tok-dim");
+            } else {
+              stateLabel = "RELEASING";
+            }
+          }
+
+          const inCooldown = now - sim.lastFistMs < CFG.fistCooldownMs;
+          const blocked = sim.fistLatched || inCooldown;
+
+          if (blocked || !smoothInZone) {
+            // Ride out brief landmark dropout (<= fistGraceMs = 120 ms)
+            if (sim.hold && !blocked && dropout && now - sim.hold.lastSeenMs <= CFG.fistGraceMs) {
+              holdMs = sim.hold.lastSeenMs - sim.hold.startMs;
+              stateLabel = "GRACE (120ms)";
+            } else {
+              sim.hold = null;
+              if (smoothInZone && blocked && !sim.fistLatched) {
+                sim.blocked += 1;
+                stateLabel = "COOLDOWN";
+              }
+            }
+          } else {
+            // Track anchor drift (<= fistMaxDrift * handSize)
+            if (sim.hold) {
+              const driftPx = Math.hypot(sim.smoothX - sim.hold.anchorX, sim.smoothY - sim.hold.anchorY);
+              driftRatio = driftPx / CFG.handSizePx;
+              if (driftRatio <= CFG.fistMaxDrift) {
+                sim.hold.lastSeenMs = now;
+              } else {
+                // Exceeded drift threshold: reset hold anchor
+                sim.blocked += 1;
+                sim.hold = { startMs: now, lastSeenMs: now, anchorX: sim.smoothX, anchorY: sim.smoothY };
+                pushLog("Anchor reset: drift " + driftRatio.toFixed(2) + "× > 0.25× handSize", "tok-num");
+              }
+            } else {
+              sim.hold = { startMs: now, lastSeenMs: now, anchorX: sim.smoothX, anchorY: sim.smoothY };
+            }
+
+            holdMs = now - sim.hold.startMs;
+            if (holdMs >= CFG.fistHoldMs) {
+              sim.hold = null;
+              sim.fistLatched = true;
+              sim.latchedFistMs = now;
+              sim.lastFistMs = now;
+              sim.flashUntilMs = now + 900;
+              sim.commits += 1;
+              firedCommit = true;
+              stateLabel = "COMMITTED";
+              pushLog("✓ CLEAN COMMIT #" + sim.commits + " (500 ms hold → latched)", "tok-ok");
+            } else {
+              sim.blocked += 1; // raw noisy frame suppressed while accumulating hold
+              stateLabel = "FIST HOLD";
+            }
+          }
+
+          if (now < sim.flashUntilMs && stateLabel === "LATCHED") stateLabel = "COMMITTED";
+        }
+
+        sim.rawTrail.push({ x: sim.rawX, y: sim.rawY });
+        sim.smoothTrail.push({ x: sim.smoothX, y: sim.smoothY });
+        if (sim.rawTrail.length > 22) sim.rawTrail.shift();
+        if (sim.smoothTrail.length > 22) sim.smoothTrail.shift();
+
+        sim.history.push({
+          rawNorm: Math.max(0, Math.min(1, 1 - rawDist / 220)),
+          smoothNorm: Math.max(0, Math.min(1, 1 - smoothDist / 220)),
+          commit: firedCommit,
+          spam: spamFired,
+          dropout,
+        });
+        if (sim.history.length > 140) sim.history.shift();
+
+        updateTelemetryUI(holdMs, driftRatio, stateLabel);
+      }
+
+      function drawSimulator(now) {
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        // Subtle control-room grid
+        ctx.strokeStyle = "rgba(247, 238, 221, 0.06)";
+        ctx.lineWidth = 1;
+        for (let gx = 40; gx < w; gx += 40) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, STRIP.y - 10);
+          ctx.stroke();
+        }
+        for (let gy = 40; gy < STRIP.y - 10; gy += 40) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+
+        // Target Commit Zone
+        const flashing = now < sim.flashUntilMs;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(ZONE.x, ZONE.y, ZONE.r, 0, Math.PI * 2);
+        ctx.fillStyle = flashing
+          ? sim.guardrailsOn
+            ? "rgba(158, 58, 77, 0.36)"
+            : "rgba(220, 62, 78, 0.42)"
+          : "rgba(110, 30, 46, 0.18)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = flashing ? "#f7eedd" : "#9e3a4d";
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Zone label
+        ctx.fillStyle = "rgba(247, 238, 221, 0.78)";
+        ctx.font = '600 10px "IBM Plex Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.fillText("CLOSED-FIST COMMIT ZONE", ZONE.x, ZONE.y - ZONE.r - 10);
+        ctx.fillStyle = "rgba(240, 223, 195, 0.52)";
+        ctx.font = '10px "IBM Plex Mono", monospace';
+        ctx.fillText(
+          sim.guardrailsOn ? "Hold still 500 ms → 1 clean commit" : "No debounce → raw jitter spams commits",
+          ZONE.x,
+          ZONE.y + ZONE.r + 16
+        );
+
+        // Anchor drift boundary circle (when holding with guardrails ON)
+        if (sim.guardrailsOn && sim.hold) {
+          const maxDriftPx = CFG.fistMaxDrift * CFG.handSizePx;
+          ctx.beginPath();
+          ctx.arc(sim.hold.anchorX, sim.hold.anchorY, maxDriftPx, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(242, 207, 149, 0.75)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Hold progress ring around smoothed hand
+          const prog = Math.min(1, (now - sim.hold.startMs) / CFG.fistHoldMs);
+          ctx.beginPath();
+          ctx.arc(sim.smoothX, sim.smoothY, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
+          ctx.strokeStyle = "#f2cf95";
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+        }
+
+        // Raw noisy trail
+        if (sim.rawTrail.length > 1) {
+          ctx.beginPath();
+          sim.rawTrail.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.strokeStyle = "rgba(244, 179, 179, 0.35)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+
+        // Smoothed trail (visible when guardrails ON)
+        if (sim.guardrailsOn && sim.smoothTrail.length > 1) {
+          ctx.beginPath();
+          sim.smoothTrail.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.strokeStyle = "rgba(247, 238, 221, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Raw noisy point (dashed ring)
+        ctx.beginPath();
+        ctx.arc(sim.rawX, sim.rawY, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(244, 179, 179, 0.35)";
+        ctx.fill();
+        ctx.strokeStyle = "#f4b3b3";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Active tracked hand point (matching useHandGestures.ts ivory + maroon joint styling)
+        const hx = sim.guardrailsOn ? sim.smoothX : sim.rawX;
+        const hy = sim.guardrailsOn ? sim.smoothY : sim.rawY;
+        if (!sim.dropoutActive) {
+          ctx.beginPath();
+          ctx.arc(hx, hy, 9, 0, Math.PI * 2);
+          ctx.fillStyle = sim.fistLatched && sim.guardrailsOn ? "#9e3a4d" : "#6e1e2e";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#f7eedd";
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = "#f2cf95";
+          ctx.font = '600 10px "IBM Plex Mono", monospace';
+          ctx.textAlign = "center";
+          ctx.fillText("TRACKING DROPOUT (GRACE)", hx, hy - 14);
+        }
+
+        // Signal Strip at bottom
+        ctx.fillStyle = "#1a1310";
+        ctx.fillRect(STRIP.x, STRIP.y, STRIP.w, STRIP.h);
+        ctx.strokeStyle = "rgba(247, 238, 221, 0.2)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(STRIP.x, STRIP.y, STRIP.w, STRIP.h);
+
+        // Threshold line inside strip (where dist === ZONE.r -> norm = 1 - 68/220 = 0.69)
+        const threshY = STRIP.y + STRIP.h - (1 - ZONE.r / 220) * (STRIP.h - 14) - 6;
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.moveTo(STRIP.x, threshY);
+        ctx.lineTo(STRIP.x + STRIP.w, threshY);
+        ctx.strokeStyle = "rgba(158, 58, 77, 0.75)";
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "rgba(240, 223, 195, 0.55)";
+        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.textAlign = "left";
+        ctx.fillText("COMMIT THRESHOLD", STRIP.x + 6, threshY - 4);
+
+        const hist = sim.history;
+        if (hist.length > 1) {
+          const dx = STRIP.w / 140;
+
+          // Commit vertical spikes
+          hist.forEach((pt, i) => {
+            if (!pt.commit) return;
+            const x = STRIP.x + i * dx;
+            ctx.beginPath();
+            ctx.moveTo(x, STRIP.y + 2);
+            ctx.lineTo(x, STRIP.y + STRIP.h - 2);
+            ctx.strokeStyle = pt.spam ? "rgba(232, 84, 96, 0.85)" : "rgba(156, 217, 158, 0.95)";
+            ctx.lineWidth = pt.spam ? 1.5 : 2.5;
+            ctx.stroke();
+          });
+
+          // Raw signal curve
+          ctx.beginPath();
+          hist.forEach((pt, i) => {
+            const x = STRIP.x + i * dx;
+            const y = STRIP.y + STRIP.h - pt.rawNorm * (STRIP.h - 14) - 6;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.strokeStyle = "rgba(244, 179, 179, 0.55)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          // Smoothed signal curve
+          if (sim.guardrailsOn) {
+            ctx.beginPath();
+            hist.forEach((pt, i) => {
+              const x = STRIP.x + i * dx;
+              const y = STRIP.y + STRIP.h - pt.smoothNorm * (STRIP.h - 14) - 6;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.strokeStyle = "#f7eedd";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+
+        // Legend in top-left of canvas
+        ctx.textAlign = "left";
+        ctx.font = '10px "IBM Plex Mono", monospace';
+        ctx.fillStyle = "#f4b3b3";
+        ctx.fillText("● Raw Landmark (noisy)", 16, 20);
+        ctx.fillStyle = "#f7eedd";
+        ctx.fillText(sim.guardrailsOn ? "● One Euro Filtered" : "○ Filter Bypassed", 174, 20);
+
+        ctx.restore();
+      }
+
+      function loop(now) {
+        stepSimulation(now);
+        drawSimulator(now);
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+
+      /* =====================================================================
+         MODULE 4: CLICKABLE ARCHITECTURE & TRADEOFF MAP
+         100% grounded in real repo paths & verified mechanisms
+         ===================================================================== */
+
+      const REPO_BLOB = "https://github.com/An-Roy/SoundTron/blob/main/";
+
+      const ARCH_NODES = {
+        "voice-capture": {
+          kicker: "Voice Input Pipeline",
+          title: "Wake Word + AudioWorklet Pre-Roll",
+          files: [
+            "hooks/useVoiceAssistant.ts",
+            "lib/voice/command-recorder.ts",
+            "lib/voice/wake-word.ts",
+            "lib/voice/correct-transcript.ts",
+          ],
+          tradeoff:
+            "SoundTron intentionally disables browser echo cancellation (echoCancellation: false) and does not software-duck studio playback: Mark 1/2 assumes headphones so music never bleeds into the mic, preserving crisp vocal transients. To beat late Web Speech API wake-word callbacks, a dedicated AudioWorklet maintains a 3-second rolling pre-roll buffer with an adaptive noise-floor VAD (+12 dB above tracked floor) and uploads 16 kHz peak-normalized WAV directly to Gemini.",
+          facts: [
+            "Single continuous SpeechRecognition session (no wake-to-command handoff drop)",
+            "Silence end: 1500 ms · Max command: 8000 ms · Pre-roll: 3 s",
+            "Pure play/stop commands bypass Gemini locally in VoiceCommandBar.tsx",
+            "Sub-ms phonetic transcript repair + localStorage learned fixes (max 200)",
+          ],
+        },
+        "gemini-route": {
+          kicker: "Stateless Server Boundary",
+          title: "Hedged Gemini Structured Output",
+          files: [
+            "app/api/voice-command/route.ts",
+            "lib/voice/voice-prompt.ts",
+            "types/voice-command.ts",
+          ],
+          tradeoff:
+            "Keeping the entire audio and vision stack client-side leaves only one stateless Next.js route to keep GEMINI_API_KEY off the browser. Rather than waiting on serial failover when a model returns 503 under load, route.ts races gemini-3.5-flash-lite and gemini-3.6-flash in parallel via Promise.any and aborts the slower call—cutting tail latency while enforcing temperature: 0, minimal thinking, and responseJsonSchema.",
+          facts: [
+            "Per-attempt budgets: 3.5 s (text) / 8.0 s (audio) · maxOutputTokens: 256",
+            "Context omits current track/pitch to stop model echoing unmentioned fields",
+            "Bundles public/audio/library.json at build time for serverless reliability",
+            "Validates MIME, base64 regex, ≤6M base64 chars, ≤500 text chars",
+          ],
+        },
+        "json-validator": {
+          kicker: "Deterministic Safety Layer",
+          title: "Schema Validator & Fuzzy Fallback",
+          files: [
+            "lib/voice/studio-action-schema.ts",
+            "lib/voice/fuzzy-match.ts",
+            "types/studio-action.ts",
+          ],
+          tradeoff:
+            "Never trust structured LLM output blindly: parseGeminiStudioReply() validates every trackId, drumId, drumTag, and transitionId against live library enums, bounds timestamps to [0, 7200], and resolves relative pitch shifts server-side before clamping to [-12, +12]. Unknown fields are stripped rather than crashing playback, and near-miss missingTrackName strings get a Levenshtein safety net (≥ 0.8 similarity).",
+          facts: [
+            "buildStudioActionJsonSchema() locks enums & sets additionalProperties: false",
+            "Non-JSON / non-object replies return HTTP 502 with 0 engine mutations",
+            "Start times on missing tracks are dropped so the loaded deck won't jump",
+            "isEmptyStudioAction() returns a concise fallback message safely",
+          ],
+        },
+        mediapipe: {
+          kicker: "On-Device Computer Vision",
+          title: "Webcam & MediaPipe Hand Landmarker",
+          files: [
+            "hooks/useHandGestures.ts",
+            "lib/gesture/hand-landmarker.ts",
+            "types/gesture.ts",
+          ],
+          tradeoff:
+            "Running @mediapipe/tasks-vision (7.8 MB float16 model) in WebGL/Wasm inside the browser eliminates video upload latency, privacy exposure, and Python/GPU server costs. Inference runs in requestAnimationFrame gated on video.currentTime changes, updating React state only on HUD label or 10% hold-progress steps so 30 fps skeleton rendering never triggers React re-renders.",
+          facts: [
+            "WebGL GPU delegate preferred with automatic CPU fallback",
+            "runningMode: \"VIDEO\", numHands: 2, detection/presence ≥ 0.6, tracking ≥ 0.5",
+            "Dynamic import keeps Wasm out of SSR and main bundle",
+            "Deterministic teardown cancels RAF, stops MediaStream, closes WebGL context",
+          ],
+        },
+        "gesture-guardrails": {
+          kicker: "Signal Stabilization",
+          title: "One Euro Filter & Anti-Spam Latches",
+          files: [
+            "lib/gesture/gesture-recognizer.ts",
+            "lib/gesture/one-euro-filter.ts",
+            "lib/gesture/hand-pose.ts",
+          ],
+          tradeoff:
+            "Raw 21-landmark output jitters at rest and flickers on pose transitions. Separating pure-geometry pose tests (hand-pose.ts, normalized by wrist→middle-MCP handSize + 2D handedness cross-product) from temporal state machines (GestureRecognizer) lets One Euro adaptive filtering kill static jitter without adding drag lag, while hold timers, drift anchors, and latches prevent duplicate commits.",
+          facts: [
+            "Strict gesture priority: Resize > Pinch Drag > Fist > Palm > Index Point",
+            "Pinch hysteresis: enter < 0.32 (3 frames), exit > 0.50 (4 frames)",
+            "Fist commit: 500 ms hold, ≤0.25× drift, 120 ms grace, 400 ms release, 1.2 s cooldown",
+            "Pure TypeScript (zero DOM/MediaPipe imports) for deterministic testing",
+          ],
+        },
+        "action-router": {
+          kicker: "Convergence Hub",
+          title: "Deterministic Action & Gesture Router",
+          files: [
+            "lib/studio/apply-studio-action.ts",
+            "components/studio/GesturePanel.tsx",
+            "components/studio/VoiceCommandBar.tsx",
+          ],
+          tradeoff:
+            "Both modalities mutate the same AudioEngine through explicit ordering and throttling rules. applyStudioAction() always runs track → cue → pitch → drum pad → transition pad → Master Track edits → view so compound commands like 'next drum pad and add it at 15s' resolve predictably; GesturePanel throttles pinch commits (90 ms) and buffers Master timeline edits until gesture release.",
+          facts: [
+            "Pinch drag commits throttled to 90 ms (min 0.02 s delta); resize to 60 ms (0.1 s steps)",
+            "Master layer gesture deadzones: 1.2% timeline move, 5% resize scale",
+            "Unified deckMode routes gestures to Source Deck or Master Track automatically",
+            "Ref-backed gesture accumulators keep per-frame math off React state",
+          ],
+        },
+        "audio-engine": {
+          kicker: "Audio Core",
+          title: "Tone.js Dual-Clock Engine & Transitions",
+          files: [
+            "lib/audio/audio-engine.ts",
+            "lib/audio/master-track.ts",
+            "lib/audio/transitions.ts",
+            "lib/audio/library.ts",
+          ],
+          tradeoff:
+            "Sharing one WebAudio AudioContext across two decoupled clocks prevents layer drift without blocking auditioning: Tone's Transport loops the source deck's grab window (restarting whenever moved), while MasterTrack schedules layers and 9 synthesized transitions against its own timeline origin on the same context clock. Pitch-shifted Master layers start 40 ms early to compensate for Tone.PitchShift's half-window latency.",
+          facts: [
+            "Signal graph: players → PitchShift(0.08 s) → Biquad LP/HP → Gain/Echo → Limiter(-1 dB)",
+            "Worker-driven context tick schedules loop wraps 100 ms ahead (survives background tabs)",
+            "9 synthesized transitions (Cut, Crossfade, Filter, Bass swap, Echo, Breath, Riser, Tape stop, Filter sweep)",
+            "Surgical live rescheduling diffs LayerPlan per layer; wavesurfer renders peaks only",
+          ],
+        },
+      };
+
+      const inspKicker = document.getElementById("insp-kicker");
+      const inspTitle = document.getElementById("insp-title");
+      const inspFiles = document.getElementById("insp-files");
+      const inspTradeoff = document.getElementById("insp-tradeoff");
+      const inspFacts = document.getElementById("insp-facts");
+      const archNodes = document.querySelectorAll(".arch-node");
+
+      function selectArchNode(key) {
+        const data = ARCH_NODES[key];
+        if (!data) return;
+        archNodes.forEach((n) => {
+          n.classList.toggle("is-selected", n.dataset.node === key);
+        });
+        inspKicker.textContent = data.kicker;
+        inspTitle.textContent = data.title;
+        inspFiles.innerHTML = data.files
+          .map(
+            (f) =>
+              '<a class="file-chip" href="' +
+              REPO_BLOB +
+              f +
+              '" target="_blank" rel="noopener noreferrer">' +
+              escHtml(f) +
+              "</a>"
+          )
+          .join("");
+        inspTradeoff.textContent = data.tradeoff;
+        inspFacts.innerHTML =
+          '<span class="label" style="color:#b8a596;">Verified Implementation Facts</span><ul>' +
+          data.facts.map((f) => "<li>" + escHtml(f) + "</li>").join("") +
+          "</ul>";
+      }
+
+      archNodes.forEach((node) => {
+        node.addEventListener("click", () => selectArchNode(node.dataset.node));
+        node.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            selectArchNode(node.dataset.node);
+          }
+        });
+      });
+
+      selectArchNode("audio-engine");
+    })();
+  </script>
+</body>
+</html>
